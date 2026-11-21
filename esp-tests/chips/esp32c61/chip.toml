@@ -1,0 +1,32 @@
+[chip]
+name = "esp32c61"
+arch = "riscv32"
+cores = 1
+bootloader_addr = 0x0
+strap_mode = 0x02
+rev = "1.2"
+rom_greeting = "ESP-ROM:esp32c61-eco3-20250228"
+rom_rstboot = "rst:0x1 (POWERON),boot:0x2 (UART0_BOOT)"
+esptool_chip_info = "ESP32-C61N (revision v1.2)"
+idf_preview = false
+psram_qemu_args = []
+psram_sdkconfig = []
+
+[efuse]
+base_reg = 0x2c
+size = 1024
+regs = { "0x4c" = 0x00000112 }
+
+[flash_encryption]
+scheme = "--aes-xts"
+key_type = "XTS_AES_128_KEY"
+key_block = "BLOCK_KEY0"
+efuses = ["SPI_BOOT_CRYPT_CNT=0x1"]
+
+[capabilities]
+QEMU_OPENETH = 1
+QEMU_REPLAY = 1
+QEMU_EMAC = 0
+QEMU_SDMMC = 0
+QEMU_HWLP = 0
+QEMU_PIE = 0

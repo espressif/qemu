@@ -1,0 +1,32 @@
+[chip]
+name = "esp32s3"
+arch = "xtensa"
+cores = 2
+bootloader_addr = 0x0
+strap_mode = 0x07
+rev = "0.3"
+rom_greeting = "ESP-ROM:esp32s3-20210327"
+rom_rstboot = "rst:0x1 (POWERON),boot:0x7 (UART0_BOOT)"
+esptool_chip_info = "ESP32-S3 (QFN56) (revision v0.3)"
+idf_preview = false
+psram_qemu_args = ["-m", "4M"]
+psram_sdkconfig = ["CONFIG_SPIRAM=y"]
+
+[efuse]
+base_reg = 0x2c
+size = 1024
+regs = { "0x50" = 0x000c0000 }
+
+[flash_encryption]
+scheme = "--aes-xts"
+key_type = "XTS_AES_128_KEY"
+key_block = "BLOCK_KEY0"
+efuses = ["SPI_BOOT_CRYPT_CNT=0x1"]
+
+[capabilities]
+QEMU_OPENETH = 1
+QEMU_REPLAY = 0
+QEMU_EMAC = 0
+QEMU_SDMMC = 1
+QEMU_HWLP = 0
+QEMU_PIE = 0

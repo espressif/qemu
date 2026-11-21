@@ -1,0 +1,32 @@
+[chip]
+name = "esp32p4"
+arch = "riscv32"
+cores = 2
+bootloader_addr = 0x2000
+strap_mode = 0x302
+rev = "3.1"
+rom_greeting = "ESP-ROM:esp32p4-eco5-20250430"
+rom_rstboot = "rst:0x1 (POWERON),boot:0x302 (UART0_BOOT)"
+esptool_chip_info = "ESP32-P4 (revision v3.1)"
+idf_preview = false
+psram_qemu_args = []
+psram_sdkconfig = []
+
+[efuse]
+base_reg = 0x2c
+size = 1024
+regs = { "0x4c" = 0x00000031 }
+
+[flash_encryption]
+scheme = "--aes-xts"
+key_type = "XTS_AES_128_KEY"
+key_block = "BLOCK_KEY0"
+efuses = ["SPI_BOOT_CRYPT_CNT=0x1"]
+
+[capabilities]
+QEMU_OPENETH = 1
+QEMU_REPLAY = 0
+QEMU_EMAC = 0
+QEMU_SDMMC = 0
+QEMU_HWLP = 1
+QEMU_PIE = 1

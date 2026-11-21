@@ -1,0 +1,32 @@
+[chip]
+name = "esp32h2"
+arch = "riscv32"
+cores = 1
+bootloader_addr = 0x0
+strap_mode = 0x04
+rev = "0.0"
+rom_greeting = "ESP-ROM:esp32h2-20221101"
+rom_rstboot = "rst:0x1 (POWERON),boot:0x4 (DOWNLOAD(USB/UART0))"
+esptool_chip_info = "ESP32-H2 (revision v0.0)"
+idf_preview = false
+psram_qemu_args = []
+psram_sdkconfig = []
+
+[efuse]
+base_reg = 0x2c
+size = 1024
+regs = {}
+
+[flash_encryption]
+scheme = "--aes-xts"
+key_type = "XTS_AES_128_KEY"
+key_block = "BLOCK_KEY0"
+efuses = ["SPI_BOOT_CRYPT_CNT=0x1"]
+
+[capabilities]
+QEMU_OPENETH = 0
+QEMU_REPLAY = 1
+QEMU_EMAC = 0
+QEMU_SDMMC = 0
+QEMU_HWLP = 0
+QEMU_PIE = 0
