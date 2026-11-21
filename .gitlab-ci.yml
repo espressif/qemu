@@ -1,6 +1,7 @@
 stages:
   - generate_version
   - build
+  - test
   - deploy
 
 generate_version:
@@ -110,6 +111,75 @@ build_win64_cross:
         --enable-werror \
         -Ddebug=false
     - ninja -j6 qemu-system-xtensa.exe qemu-system-riscv32.exe tests/qtest/esp/esp-qtest.exe
+
+.test_esp_tests_template:
+  stage: test
+  tags:
+    - build
+    - internet
+  image: ${CI_REGISTRY}/ci/images/idf-v6.2:2
+  variables:
+    IDF_CCACHE_ENABLE: 1
+    DEBIAN_FRONTEND: "noninteractive"
+    # Pinned ESP-IDF v6.2 tag matching the idf-v6.2 CI image (includes esp32s31 + GCC 16.2).
+    ESP_IDF_REF: "qa-test-full-v6.2-20261228"
+    ESP_IDF_COMMIT: "a63722ba21c2e026b9587992443f9e87da1fd733"
+    ESP_ARCH: ""
+    ESP_SHARD_ARGS: ""
+    EXTRA_TEST_PATHS: ""
+  artifacts:
+    when: always
+    paths:
+      - junit-esp-tests-*.xml
+    reports:
+      junit: junit-esp-tests-*.xml
+    expire_in: 1 week
+  script:
+    - ls dist/qemu-*.tar.xz | xargs -n1 tar xJvf
+    - |
+      git clone --depth 1 --branch "${ESP_IDF_REF}" --recursive --shallow-submodules \
+        "https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.espressif.cn:6688/espressif/esp-idf.git"
+    - test "$(git -C esp-idf rev-parse HEAD)" = "${ESP_IDF_COMMIT}"
+    - export IDF_PATH="${PWD}/esp-idf"
+    - ${IDF_PATH}/install.sh --enable-ci
+    - source ${IDF_PATH}/export.sh
+    - export PATH="${PWD}/qemu/bin:${PATH}"
+    - |
+      pytest -v \
+        ${EXTRA_TEST_PATHS} \
+        esp-tests/emulator \
+        esp-tests/firmware \
+        --qemu-bin-dir "${PWD}/qemu/bin" \
+        --esp-arch "${ESP_ARCH}" \
+        ${ESP_SHARD_ARGS} \
+        --junitxml="junit-esp-tests-${CI_JOB_NAME}.xml"
+
+test_esp_tests_xtensa:
+  extends: .test_esp_tests_template
+  needs:
+    - job: build_linux_xtensa_softmmu
+      artifacts: true
+  variables:
+    ESP_ARCH: "xtensa"
+    EXTRA_TEST_PATHS: "esp-tests/tests"
+
+test_esp_tests_riscv32_1:
+  extends: .test_esp_tests_template
+  needs:
+    - job: build_linux_riscv32_softmmu
+      artifacts: true
+  variables:
+    ESP_ARCH: "riscv32"
+    ESP_SHARD_ARGS: "--esp-shard 1/2"
+
+test_esp_tests_riscv32_2:
+  extends: .test_esp_tests_template
+  needs:
+    - job: build_linux_riscv32_softmmu
+      artifacts: true
+  variables:
+    ESP_ARCH: "riscv32"
+    ESP_SHARD_ARGS: "--esp-shard 2/2"
 
 upload_to_http:
   image: espressif/scp
