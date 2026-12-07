@@ -51,6 +51,10 @@ typedef struct ESP32C3SpiState {
      * phase. There, a 32-bit address phase is the 24-bit address from
      * SPI_MEM_ADDR followed by WB_MODE, as long as CACHE_USR_ADDR_4BYTE is
      * clear. With that bit set, and on the other chips, it is a 4-byte address.
+     *
+     * This flag is the only thing that tells the chips apart here. The mode
+     * phase of WB_MODE_EN is sent on every chip, although that bit exists on
+     * ESP32-C5, C61 and H4 only and IDF does not set it on the others.
      */
     bool addr_phase_has_wb_mode;
 } ESP32C3SpiState;

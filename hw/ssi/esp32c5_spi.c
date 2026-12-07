@@ -13,6 +13,12 @@
 
 static void esp32c5_spi_init(Object *obj)
 {
+    ESP32C5SpiState *s = ESP32C5_SPI(obj);
+
+    /* The ROM reads in QIO with a 32-bit address phase: the 24-bit address,
+     * then WB_MODE. IDF keeps a 24-bit address and sends the mode bits in the
+     * phase that WB_MODE_EN adds. */
+    s->parent.addr_phase_has_wb_mode = true;
 }
 
 static const TypeInfo esp32c5_spi_info = {

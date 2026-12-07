@@ -13,6 +13,15 @@
 
 static void esp32c61_spi_init(Object *obj)
 {
+    ESP32C61SpiState *s = ESP32C61_SPI(obj);
+
+    /* The ROM reads in QIO with a 32-bit address phase: the 24-bit address,
+     * then WB_MODE. IDF keeps a 24-bit address and sends the mode bits in the
+     * phase that WB_MODE_EN adds.
+     * Not confirmed on hardware: no ESP32-C61 of revision v1.0 or later was
+     * available. This follows the ROM image, which programs the same
+     * registers as the ROM of ESP32-C5. */
+    s->parent.addr_phase_has_wb_mode = true;
 }
 
 static const TypeInfo esp32c61_spi_info = {
