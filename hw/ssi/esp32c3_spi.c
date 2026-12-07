@@ -445,7 +445,26 @@ static const MemoryRegionOps esp32c3_spi_ops = {
 static void esp32c3_spi_reset_hold(Object *obj, ResetType type)
 {
     ESP32C3SpiState *s = ESP32C3_SPI(obj);
+
+    /* Every register goes back to the value it has at power-on. One that is
+     * kept would give the next boot the line mode, the mode bits phase or the
+     * address length that the last command before the reset had programmed. */
+    s->mem_cmd = 0;
+    s->mem_addr = 0;
+    s->mem_ctrl = 0;
+    s->mem_ctrl1 = 0;
+    s->mem_ctrl2 = 0;
+    s->mem_clock = 0;
+    s->mem_user = 0;
+    s->mem_user1 = 0;
+    s->mem_user2 = 0;
+    s->mem_miso_len = 0;
+    s->mem_mosi_len = 0;
+    s->mem_rd_st = 0;
+    s->mem_cache_fctrl = 0;
+    s->mem_sus_st = 0;
     memset(s->data_reg, 0, ESP32C3_SPI_BUF_WORDS * sizeof(uint32_t));
+
     s->mem_ctrl1 = FIELD_DP32(s->mem_ctrl1, SPI_MEM_CTRL1, CS_HOLD_DLY_RES, 0x3ff);
     s->mem_clock = FIELD_DP32(s->mem_clock, SPI_MEM_CLOCK, CLKCNT_N, 3);
     s->mem_clock = FIELD_DP32(s->mem_clock, SPI_MEM_CLOCK, CLKCNT_H, 1);
