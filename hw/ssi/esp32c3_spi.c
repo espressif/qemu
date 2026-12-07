@@ -103,6 +103,9 @@ static uint64_t esp32c3_spi_read(void *opaque, hwaddr addr, unsigned int size)
         case A_SPI_MEM_RD_STATUS:
             r = s->mem_rd_st;
             break;
+        case A_SPI_MEM_CACHE_FCTRL:
+            r = s->mem_cache_fctrl;
+            break;
         case A_SPI_MEM_W0...A_SPI_MEM_W15:
             r = s->data_reg[(addr - A_SPI_MEM_W0) / sizeof(uint32_t)];
             break;
@@ -172,9 +175,13 @@ static inline void esp32c3_spi_get_addr(ESP32C3SpiState *s, uint32_t* addr, uint
 {
     uint32_t address = FIELD_EX32(s->mem_addr, SPI_MEM_ADDR, USR_ADDR_VALUE);
     const uint32_t address_len = FIELD_EX32(s->mem_user1, SPI_MEM_USER1, USR_ADDR_BITLEN);
+    /* The bit makes a 32-bit phase a 4-byte address. While it is clear, the
+     * last byte of that phase is the continuous read mode bits. */
+    const bool addr_4byte = FIELD_EX32(s->mem_cache_fctrl, SPI_MEM_CACHE_FCTRL,
+                                       CACHE_USR_ADDR_4BYTE);
     *len = (address_len + 1) / 8;
 
-    if (s->addr_phase_has_wb_mode && *len == 4) {
+    if (s->addr_phase_has_wb_mode && *len == 4 && !addr_4byte) {
         address = (address << 8) | FIELD_EX32(s->mem_rd_st, SPI_MEM_RD_STATUS, WB_MODE);
     }
     /* SPI Flash expects the address to be sent with MSB first. We make the assumption that
@@ -409,6 +416,9 @@ static void esp32c3_spi_write(void *opaque, hwaddr addr,
             break;
         case A_SPI_MEM_RD_STATUS:
             s->mem_rd_st = wvalue;
+            break;
+        case A_SPI_MEM_CACHE_FCTRL:
+            s->mem_cache_fctrl = wvalue;
             break;
         case A_SPI_MEM_W0...A_SPI_MEM_W15:
             s->data_reg[(addr - A_SPI_MEM_W0) / sizeof(uint32_t)] = wvalue;

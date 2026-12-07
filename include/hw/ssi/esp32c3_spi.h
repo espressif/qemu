@@ -42,13 +42,15 @@ typedef struct ESP32C3SpiState {
     uint32_t mem_miso_len;
     uint32_t mem_mosi_len;
     uint32_t mem_rd_st;
+    uint32_t mem_cache_fctrl;
     uint32_t data_reg[ESP32C3_SPI_BUF_WORDS];
     uint32_t mem_sus_st;
     ESP32C3XtsAesState *xts_aes;
     /*
-     * A 32-bit address phase is a 24-bit address from SPI_MEM_ADDR followed by
-     * the continuous read mode bits from WB_MODE, on chips that have no dummy
-     * output feature. On the others it is a 4-byte address.
+     * Set by the chips that send the continuous read mode bits in the address
+     * phase. There, a 32-bit address phase is the 24-bit address from
+     * SPI_MEM_ADDR followed by WB_MODE, as long as CACHE_USR_ADDR_4BYTE is
+     * clear. With that bit set, and on the other chips, it is a 4-byte address.
      */
     bool addr_phase_has_wb_mode;
 } ESP32C3SpiState;
