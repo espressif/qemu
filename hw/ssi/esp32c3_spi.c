@@ -184,21 +184,31 @@ static inline void esp32c3_spi_get_addr(ESP32C3SpiState *s, uint32_t* addr, uint
 
 static inline void esp32c3_spi_get_dummy(ESP32C3SpiState *s, uint32_t* len)
 {
-    /* The field holds the cycle count minus one */
-    const uint32_t field = FIELD_EX32(s->mem_user1, SPI_MEM_USER1, USR_DUMMY_CYCLELEN);
+    /* Both fields hold the count minus one */
+    const uint32_t addr_bits = FIELD_EX32(s->mem_user1, SPI_MEM_USER1, USR_ADDR_BITLEN) + 1;
+    const uint32_t cycles = FIELD_EX32(s->mem_user1, SPI_MEM_USER1, USR_DUMMY_CYCLELEN) + 1;
+    uint32_t lanes;
 
-    /* The emulated devices count this phase in bytes. In a DIO or QIO read a
-     * cycle carries 2 or 4 bits. Round down: IDF adds cycles to compensate for
-     * input delay, which the flash does not see as data. */
     if (FIELD_EX32(s->mem_ctrl, SPI_MEM_CTRL, FREAD_QIO)) {
-        *len = (field + 1) * 4 / 8;
+        lanes = 4;
     } else if (FIELD_EX32(s->mem_ctrl, SPI_MEM_CTRL, FREAD_DIO)) {
-        *len = (field + 1) * 2 / 8;
+        lanes = 2;
     } else {
         /* 8 cycles, with or without one added for input delay, are 1 byte.
          * The 18 cycles of an octal PSRAM read are the 3 bytes the model expects. */
-        *len = (field + 7) / 8;
+        *len = (cycles + 6) / 8;
+        return;
     }
+
+    /* The emulated devices count this phase in bytes, and in a DIO or QIO read
+     * a cycle carries 2 or 4 bits. The address phase does not have to end on a
+     * byte: the ROM of the chips after the C3 reads in DIO with 28 address bits
+     * and 2 dummy cycles, which together are the 3 address bytes and the mode
+     * byte. So the two phases are converted together, and the whole bytes of
+     * the address phase are taken off.
+     * Round down: IDF adds cycles to compensate for input delay, which the
+     * flash does not see as data. */
+    *len = (addr_bits + cycles * lanes) / 8 - addr_bits / 8;
 }
 
 static void esp32c3_spi_begin_transaction(ESP32C3SpiState *s)
