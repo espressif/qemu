@@ -224,6 +224,21 @@ system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files(
   'esp32p4_sha.c',
 ))
 
+system_ss.add(when: 'CONFIG_RISCV_ESP32S31', if_true: files(
+  'esp32s31_cache.c',
+  'esp32s31_spi_mem.c',
+  'esp32s31_psram_mem.c',
+  'esp32s31_hp_sys_clkrst.c',
+  'esp32s31_hp_system.c',
+  'esp32s31_lp.c',
+  'esp32s31_cnnt.c',
+  'esp32c6_modem.c',
+  'esp32c5_i2c_ana_mst.c',
+  'esp_sha.c',
+  'esp32c3_sha.c',
+  'esp32p4_sha.c',
+))
+
 system_ss.add(when: 'CONFIG_RISCV_ESP32C6', if_true: files(
   'esp32c6_cache.c',
   'esp32c6_i2c_ana_mst.c',
@@ -316,6 +331,14 @@ if gcrypt.found()
     'esp_ecdsa.c',
   ))
   system_ss.add(when: [gcrypt, 'CONFIG_RISCV_ESP32P4'], if_true: files(
+    'esp_aes.c',
+    'esp32c6_aes.c',
+    'esp_rsa.c',
+    'esp32c6_rsa.c',
+    'esp_ecc.c',
+    'esp_ecdsa.c',
+  ))
+  system_ss.add(when: [gcrypt, 'CONFIG_RISCV_ESP32S31'], if_true: files(
     'esp_aes.c',
     'esp32c6_aes.c',
     'esp_rsa.c',

@@ -46,6 +46,10 @@ riscv_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files(
         'esp32p4.c',
         'esp32p4_intmatrix.c',
 ))
+riscv_ss.add(when: 'CONFIG_RISCV_ESP32S31', if_true: files(
+        'esp32s31.c',
+        'esp32s31_intmatrix.c',
+))
 riscv_ss.add(when: 'CONFIG_RISCV_ESP32H2', if_true: files(
         'esp32c3_clk.c',
         'esp32h2_clk.c',

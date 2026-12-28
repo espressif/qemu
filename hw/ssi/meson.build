@@ -16,6 +16,7 @@ system_ss.add(when: 'CONFIG_RISCV_ESP32C5', if_true: files('esp32c3_spi.c', 'esp
 system_ss.add(when: 'CONFIG_RISCV_ESP32C61', if_true: files('esp32c3_spi.c', 'esp32c61_spi.c'))
 system_ss.add(when: 'CONFIG_RISCV_ESP32H4', if_true: files('esp32c3_spi.c', 'esp32h4_spi.c'))
 system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp32c3_spi.c', 'esp32p4_spi.c'))
+system_ss.add(when: 'CONFIG_RISCV_ESP32S31', if_true: files('esp32c3_spi.c', 'esp32p4_spi.c'))
 system_ss.add(when: 'CONFIG_RISCV_ESP32C6', if_true: files('esp32c3_spi.c', 'esp32c6_spi.c'))
 system_ss.add(when: 'CONFIG_RISCV_ESP32H2', if_true: files('esp32c3_spi.c', 'esp32h2_spi.c'))
 system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('esp32s3_spi.c'))
