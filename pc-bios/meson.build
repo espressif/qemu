@@ -70,6 +70,7 @@ blobs = [
   'esp32h2-rom.bin',
   'esp32s3_rev0_rom.bin',
   'esp32p4-rom.bin',
+  'esp32s31-rom.bin',
   'qemu-nsis.bmp',
   'multiboot.bin',
   'multiboot_dma.bin',
