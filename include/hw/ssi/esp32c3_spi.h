@@ -23,7 +23,11 @@ typedef struct ESP32C3SpiState {
 
     MemoryRegion iomem;
     SSIBus *spi;
+    qemu_irq irq;
     qemu_irq cs_gpio[ESP32C3_SPI_CS_COUNT];
+
+    uint32_t int_ena;
+    uint32_t int_raw;
 
     uint32_t mem_cmd;
     /**

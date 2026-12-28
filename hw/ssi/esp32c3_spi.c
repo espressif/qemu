@@ -61,6 +61,11 @@ typedef struct ESP32C3SpiTransaction {
 } ESP32C3SpiTransaction;
 
 
+static void esp32c3_spi_update_irq(ESP32C3SpiState *s)
+{
+    qemu_set_irq(s->irq, (s->int_raw & s->int_ena) != 0);
+}
+
 static uint64_t esp32c3_spi_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESP32C3SpiState *s = ESP32C3_SPI(opaque);
@@ -111,6 +116,15 @@ static uint64_t esp32c3_spi_read(void *opaque, hwaddr addr, unsigned int size)
             break;
         case A_SPI_MEM_SUS_STATUS:
             r = s->mem_sus_st;
+            break;
+        case A_SPI_MEM_INT_ENA:
+            r = s->int_ena;
+            break;
+        case A_SPI_MEM_INT_RAW:
+            r = s->int_raw;
+            break;
+        case A_SPI_MEM_INT_ST:
+            r = s->int_raw & s->int_ena;
             break;
         default:
 #if SPI1_WARNING
@@ -262,6 +276,8 @@ static void esp32c3_spi_begin_transaction(ESP32C3SpiState *s)
     }
 
     esp32c3_spi_perform_transaction(s, &t);
+    s->int_raw |= R_SPI_MEM_INT_RAW_MST_ST_END_INT_RAW_MASK;
+    esp32c3_spi_update_irq(s);
 }
 
 
@@ -363,6 +379,14 @@ static void esp32c3_spi_special_command(ESP32C3SpiState *s, uint32_t command)
             return;
     }
     esp32c3_spi_perform_transaction(s, &t);
+    s->int_raw |= R_SPI_MEM_INT_RAW_MST_ST_END_INT_RAW_MASK;
+    if (command & (R_SPI_MEM_CMD_FLASH_PP_MASK | R_SPI_MEM_CMD_FLASH_SE_MASK |
+                   R_SPI_MEM_CMD_FLASH_BE_MASK | R_SPI_MEM_CMD_FLASH_CE_MASK |
+                   R_SPI_MEM_CMD_FLASH_PE_MASK |
+                   R_SPI_MEM_CMD_FLASH_WRSR_MASK)) {
+        s->int_raw |= R_SPI_MEM_INT_RAW_WPE_END_INT_RAW_MASK;
+    }
+    esp32c3_spi_update_irq(s);
 }
 
 
@@ -426,6 +450,14 @@ static void esp32c3_spi_write(void *opaque, hwaddr addr,
         case A_SPI_MEM_SUS_STATUS:
             s->mem_sus_st = wvalue;
             break;
+        case A_SPI_MEM_INT_ENA:
+            s->int_ena = wvalue;
+            esp32c3_spi_update_irq(s);
+            break;
+        case A_SPI_MEM_INT_CLR:
+            s->int_raw &= ~wvalue;
+            esp32c3_spi_update_irq(s);
+            break;
         default:
 #if SPI1_WARNING
             warn_report("[SPI1] Unsupported write to 0x%lx (%08lx)", addr, value);
@@ -476,6 +508,9 @@ static void esp32c3_spi_reset_hold(Object *obj, ResetType type)
     s->mem_user1 = FIELD_DP32(s->mem_user1, SPI_MEM_USER1, USR_DUMMY_CYCLELEN, 7);
 
     s->mem_user2 = FIELD_DP32(s->mem_user2, SPI_MEM_USER2, USR_COMMAND_BITLEN, 7);
+    s->int_ena = 0;
+    s->int_raw = 0;
+    esp32c3_spi_update_irq(s);
 
     /* In case more registers are supported in the future (MEM_MISC, MEM_TX_CRC, ...)
      * update this function with their default values */
@@ -500,7 +535,7 @@ static void esp32c3_spi_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &esp32c3_spi_ops, s,
                           TYPE_ESP32C3_SPI, ESP32C3_SPI_IO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
-    // sysbus_init_irq(sbd, &s->irq);
+    sysbus_init_irq(sbd, &s->irq);
 
     esp32c3_spi_reset_hold(obj, RESET_TYPE_COLD);
 
