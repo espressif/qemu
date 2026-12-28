@@ -79,8 +79,9 @@ typedef struct EspRISCVCPU {
     /*< public >*/
     /* The parent object already has a reset vector property */
     uint32_t hartid_base;
-    /* Parent IRQ_M line */
+    /* Parent IRQ_M and IRQ_S lines */
     qemu_irq parent_irq;
+    qemu_irq parent_s_irq;
     /* Bitmap of interrupt matrix output lines currently asserted on CPU inputs. */
     uint64_t irq_lines;
     /* Espressif PMA (Physical Memory Attribute) extension. Set by SOC machine
@@ -125,16 +126,21 @@ typedef struct EspRISCVCPU {
      * Also selects CLIC arbitration: lines are taken by level against
      * mintstatus.mil and mintthresh, and mret restores mil from mcause.mpil. */
     bool clic_ext_irq;
+    /* Hardwired-1 low bits of mintthresh/sintthresh (e.g. 0x0f on ESP32-S31). */
+    uint8_t clic_thresh_pad;
     /* clicintattr and clicintctl bytes of each line, reported by the intmatrix
      * through esp_cpu_clic_set_line(). */
     uint8_t clic_line_attr[ESP_CPU_INT_LINES_MAX + 1];
     uint8_t clic_line_ctl[ESP_CPU_INT_LINES_MAX + 1];
+    uint8_t clic_nmbits;
 
-    /* CLIC CSRs (CLIC-based ESP CPUs: ESP32-C5, ESP32-P4).  Same rationale
-     * as the PMA storage above -- not modelled, but values must round-trip.
-     * Exceptions: esp_cpu_exec_interrupt consumes `mtvt` for CLIC vectoring,
-     * and on CLIC cores `mintthresh` and `mintstatus` gate interrupts. */
+    /* CLIC CSRs (CLIC-based ESP CPUs: ESP32-C5, ESP32-P4, ESP32-S31). */
     target_ulong utvt;            /* 0x007 utvt    */
+    target_ulong stvt;            /* 0x107 stvt    */
+    target_ulong snxti;           /* 0x145 snxti   */
+    target_ulong sintthresh;      /* 0x147 sintthresh */
+    target_ulong sscratchcsw;     /* 0x148 sscratchcsw */
+    target_ulong sscratchcswl;    /* 0x149 sscratchcswl */
     target_ulong mtvt;            /* 0x307 mtvt    */
     target_ulong mnxti;           /* 0x345 mnxti   */
     target_ulong mintstatus_alt;  /* 0x346 mintstatus (alt mapping) */
@@ -185,6 +191,11 @@ void esp_cpu_set_freq(EspRISCVCPU *cpu, uint32_t freq_hz);
  * them to select the line's handler and compute its interrupt level.
  */
 void esp_cpu_clic_set_line(EspRISCVCPU *cpu, uint32_t line, uint8_t attr, uint8_t ctl);
+
+/**
+ * @brief Report CLIC cliccfg updates (specifically nmbits) to a CLIC core.
+ */
+void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint32_t cliccfg);
 
 /**
  * Register a callback to be invoked after every guest write to the mie CSR.

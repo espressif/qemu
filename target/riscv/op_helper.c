@@ -307,6 +307,10 @@ target_ulong helper_sret(CPURISCVState *env)
         }
     }
 
+    if (env->sret_hook) {
+        env->sret_hook(env);
+    }
+
     riscv_cpu_set_mode(env, prev_priv, prev_virt);
 
     /*

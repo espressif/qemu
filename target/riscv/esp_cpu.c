@@ -67,13 +67,20 @@
 #define ESP_CPU_CSR_PMPADDR16   0x3C0
 #define ESP_CPU_CSR_PMPADDR31   0x3CF
 
-/* CLIC CSRs (ESP32-C5 and other CLIC-capable ESP cores). */
+/* CLIC CSRs (ESP32-C5 / P4 / S31 and other CLIC-capable ESP cores). */
 #define ESP_CPU_CSR_UTVT          0x007
+#define ESP_CPU_CSR_STVT          0x107
+#define ESP_CPU_CSR_SNXTI         0x145
+#define ESP_CPU_CSR_SINTSTATUS_A  0x146
+#define ESP_CPU_CSR_SINTTHRESH    0x147
+#define ESP_CPU_CSR_SSCRATCHCSW   0x148
+#define ESP_CPU_CSR_SSCRATCHCSWL  0x149
 #define ESP_CPU_CSR_MTVT          0x307
 #define ESP_CPU_CSR_MNXTI         0x345
 #define ESP_CPU_CSR_MINTSTATUS_A  0x346
 #define ESP_CPU_CSR_MINTTHRESH    0x347
 #define ESP_CPU_CSR_UINTSTATUS    0xCB1
+#define ESP_CPU_CSR_SINTSTATUS    0xDB1
 #define ESP_CPU_CSR_MINTSTATUS    0xFB1
 
 /* Machine Hardware Configuration CSR range (mhcr at 0x7C1, mhint at 0x7C5,
@@ -90,6 +97,7 @@
 #define ESP_CPU_CLIC_LEVEL_PAD    0x1f
 #define ESP_CPU_CLIC_ATTR_SHV     BIT(0)
 #define ESP_CPU_MINTSTATUS_MIL_S  24
+#define ESP_CPU_MINTSTATUS_SIL_S  8
 #define ESP_CPU_MCAUSE_MPIL_S     16
 #define ESP_CPU_MCAUSE_MPIL_LEN   8
 
@@ -224,6 +232,19 @@ static RISCVException esp_cpu_csr_read(CPURISCVState *env, int csrno, target_ulo
         *ret_value = s->mexstatus;
     } else if (csrno == ESP_CPU_CSR_UTVT) {
         *ret_value = s->utvt;
+    } else if (csrno == ESP_CPU_CSR_STVT) {
+        *ret_value = s->stvt;
+    } else if (csrno == ESP_CPU_CSR_SNXTI) {
+        *ret_value = s->snxti;
+    } else if (csrno == ESP_CPU_CSR_SINTSTATUS_A ||
+               csrno == ESP_CPU_CSR_SINTSTATUS) {
+        *ret_value = s->mintstatus & 0xFFFFU;
+    } else if (csrno == ESP_CPU_CSR_SINTTHRESH) {
+        *ret_value = s->sintthresh | s->clic_thresh_pad;
+    } else if (csrno == ESP_CPU_CSR_SSCRATCHCSW) {
+        *ret_value = s->sscratchcsw;
+    } else if (csrno == ESP_CPU_CSR_SSCRATCHCSWL) {
+        *ret_value = s->sscratchcswl;
     } else if (csrno == ESP_CPU_CSR_MTVT) {
         *ret_value = s->mtvt;
     } else if (csrno == ESP_CPU_CSR_MNXTI) {
@@ -231,7 +252,7 @@ static RISCVException esp_cpu_csr_read(CPURISCVState *env, int csrno, target_ulo
     } else if (csrno == ESP_CPU_CSR_MINTSTATUS_A) {
         *ret_value = s->mintstatus_alt;
     } else if (csrno == ESP_CPU_CSR_MINTTHRESH) {
-        *ret_value = s->mintthresh;
+        *ret_value = s->mintthresh | s->clic_thresh_pad;
     } else if (csrno == ESP_CPU_CSR_UINTSTATUS) {
         *ret_value = s->uintstatus;
     } else if (csrno == ESP_CPU_CSR_MINTSTATUS) {
@@ -291,6 +312,19 @@ static RISCVException esp_cpu_csr_write(CPURISCVState *env, int csrno, target_ul
         s->mexstatus = (uint32_t)new_value;
     } else if (csrno == ESP_CPU_CSR_UTVT) {
         s->utvt = new_value;
+    } else if (csrno == ESP_CPU_CSR_STVT) {
+        s->stvt = new_value;
+    } else if (csrno == ESP_CPU_CSR_SNXTI) {
+        s->snxti = new_value;
+    } else if (csrno == ESP_CPU_CSR_SINTSTATUS_A ||
+               csrno == ESP_CPU_CSR_SINTSTATUS) {
+        /* read-only */
+    } else if (csrno == ESP_CPU_CSR_SINTTHRESH) {
+        s->sintthresh = (new_value & 0xff) | s->clic_thresh_pad;
+    } else if (csrno == ESP_CPU_CSR_SSCRATCHCSW) {
+        s->sscratchcsw = new_value;
+    } else if (csrno == ESP_CPU_CSR_SSCRATCHCSWL) {
+        s->sscratchcswl = new_value;
     } else if (csrno == ESP_CPU_CSR_MTVT) {
         s->mtvt = new_value;
     } else if (csrno == ESP_CPU_CSR_MNXTI) {
@@ -298,7 +332,7 @@ static RISCVException esp_cpu_csr_write(CPURISCVState *env, int csrno, target_ul
     } else if (csrno == ESP_CPU_CSR_MINTSTATUS_A) {
         s->mintstatus_alt = new_value;
     } else if (csrno == ESP_CPU_CSR_MINTTHRESH) {
-        s->mintthresh = new_value & 0xff;
+        s->mintthresh = (new_value & 0xff) | s->clic_thresh_pad;
     } else if (csrno == ESP_CPU_CSR_UINTSTATUS) {
         s->uintstatus = new_value;
     } else if (csrno == ESP_CPU_CSR_MINTSTATUS) {
@@ -392,6 +426,70 @@ static riscv_csr_operations esp_cpu_mie_csr_ops = {
     .write = esp_cpu_mie_csr_write,
 };
 
+/*
+ * CLIC v0.9 aliases scause.SPP (bit 28) and scause.SPIE (bit 27) to
+ * sstatus.SPP and sstatus.SPIE. Linux's ESP32-S31 __switch_to relies on
+ * writing scause with CAUSE_CLIC_SPP before sret to stay in S-mode.
+ */
+static riscv_csr_operations orig_scause_csr_ops;
+
+static RISCVException esp_cpu_scause_csr_predicate(CPURISCVState *env,
+                                                   int csrno)
+{
+    if (orig_scause_csr_ops.predicate) {
+        return orig_scause_csr_ops.predicate(env, csrno);
+    }
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException esp_cpu_scause_csr_read(CPURISCVState *env, int csrno,
+                                              target_ulong *ret_value)
+{
+    RISCVException ret = orig_scause_csr_ops.read(env, csrno, ret_value);
+    if (ret != RISCV_EXCP_NONE) {
+        return ret;
+    }
+
+    EspRISCVCPU *s = (EspRISCVCPU *)object_dynamic_cast(OBJECT(env_cpu(env)),
+                                                        TYPE_ESP_RISCV_CPU);
+    if (s && s->clic_ext_irq && s->clic_nmbits >= 1) {
+        target_ulong val = *ret_value & ~(BIT(28) | BIT(27));
+        if (get_field(env->mstatus, MSTATUS_SPP)) {
+            val |= BIT(28);
+        }
+        if (get_field(env->mstatus, MSTATUS_SPIE)) {
+            val |= BIT(27);
+        }
+        *ret_value = val;
+    }
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException esp_cpu_scause_csr_write(CPURISCVState *env, int csrno,
+                                               target_ulong new_value)
+{
+    RISCVException ret = orig_scause_csr_ops.write(env, csrno, new_value);
+    if (ret != RISCV_EXCP_NONE) {
+        return ret;
+    }
+
+    EspRISCVCPU *s = (EspRISCVCPU *)object_dynamic_cast(OBJECT(env_cpu(env)),
+                                                        TYPE_ESP_RISCV_CPU);
+    if (s && s->clic_ext_irq && s->clic_nmbits >= 1) {
+        env->mstatus = set_field(env->mstatus, MSTATUS_SPP,
+                                 (new_value >> 28) & 1);
+        env->mstatus = set_field(env->mstatus, MSTATUS_SPIE,
+                                 (new_value >> 27) & 1);
+    }
+    return RISCV_EXCP_NONE;
+}
+
+static riscv_csr_operations esp_cpu_scause_csr_ops = {
+    .predicate = esp_cpu_scause_csr_predicate,
+    .read = esp_cpu_scause_csr_read,
+    .write = esp_cpu_scause_csr_write,
+};
+
 void esp_cpu_set_mie_changed_cb(EspRISCVCPU *cpu,
                                 void (*cb)(void *opaque),
                                 void *opaque)
@@ -401,12 +499,39 @@ void esp_cpu_set_mie_changed_cb(EspRISCVCPU *cpu,
 }
 
 
+static int esp_cpu_clic_line_mode(EspRISCVCPU *cpu, uint32_t line)
+{
+    if (!cpu->clic_ext_irq || cpu->clic_nmbits == 0) {
+        return PRV_M;
+    }
+    return ((cpu->clic_line_attr[line] >> 6) == 1) ? PRV_S : PRV_M;
+}
+
 static void esp_cpu_update_parent_irq(EspRISCVCPU *cpu)
 {
+    bool m_pending = false;
+    bool s_pending = false;
+
     if (cpu->irq_lines != 0) {
-        qemu_irq_raise(cpu->parent_irq);
-    } else {
-        qemu_irq_lower(cpu->parent_irq);
+        if (!cpu->clic_ext_irq || cpu->clic_nmbits == 0) {
+            m_pending = true;
+        } else {
+            for (uint32_t i = 1; i <= ESP_CPU_INT_LINES_MAX; i++) {
+                if (!BIT_SET(cpu->irq_lines, i)) {
+                    continue;
+                }
+                if (esp_cpu_clic_line_mode(cpu, i) == PRV_S) {
+                    s_pending = true;
+                } else {
+                    m_pending = true;
+                }
+            }
+        }
+    }
+
+    qemu_set_irq(cpu->parent_irq, m_pending ? 1 : 0);
+    if (cpu->parent_s_irq) {
+        qemu_set_irq(cpu->parent_s_irq, s_pending ? 1 : 0);
     }
 }
 
@@ -435,7 +560,12 @@ static void esp_cpu_irq_handler(void *opaque, int n, int level)
 
 static uint8_t esp_cpu_clic_get_mil(EspRISCVCPU *cpu)
 {
-    return cpu->mintstatus >> ESP_CPU_MINTSTATUS_MIL_S;
+    return extract32(cpu->mintstatus, ESP_CPU_MINTSTATUS_MIL_S, 8);
+}
+
+static uint8_t esp_cpu_clic_get_sil(EspRISCVCPU *cpu)
+{
+    return extract32(cpu->mintstatus, ESP_CPU_MINTSTATUS_SIL_S, 8);
 }
 
 
@@ -444,22 +574,40 @@ void esp_cpu_clic_set_line(EspRISCVCPU *cpu, uint32_t line, uint8_t attr, uint8_
     assert(line <= ESP_CPU_INT_LINES_MAX);
     cpu->clic_line_attr[line] = attr;
     cpu->clic_line_ctl[line] = ctl;
+    esp_cpu_update_parent_irq(cpu);
+}
+
+void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint32_t cliccfg)
+{
+    cpu->clic_nmbits = extract32(cliccfg, 4, 2);
+    esp_cpu_update_parent_irq(cpu);
 }
 
 
 /**
- * Pick the line to take on a CLIC core: the highest level above both mintstatus.mil
- * and mintthresh, and among equal levels the highest line number.
+ * Pick the line to take on a CLIC core for target privilege mode (PRV_M or
+ * PRV_S): the highest level above both current interrupt level and threshold,
+ * and among equal levels the highest line number.
  */
-static uint32_t esp_cpu_clic_select_irq_cause(EspRISCVCPU *cpu)
+static uint32_t esp_cpu_clic_select_irq_cause_mode(EspRISCVCPU *cpu, int mode)
 {
-    const uint8_t threshold = MAX(esp_cpu_clic_get_mil(cpu), cpu->mintthresh);
+    const uint8_t cur_il = (mode == PRV_S) ? esp_cpu_clic_get_sil(cpu)
+                                           : esp_cpu_clic_get_mil(cpu);
+    const uint8_t thresh_csr = (mode == PRV_S) ? cpu->sintthresh
+                                               : cpu->mintthresh;
+    const uint8_t threshold = MAX(cur_il, thresh_csr) | ESP_CPU_CLIC_LEVEL_PAD;
     uint32_t cause = 0;
     uint8_t best_level = 0;
 
     for (uint32_t i = 1; i <= ESP_CPU_INT_LINES_MAX; i++) {
+        if (!BIT_SET(cpu->irq_lines, i)) {
+            continue;
+        }
+        if (esp_cpu_clic_line_mode(cpu, i) != mode) {
+            continue;
+        }
         const uint8_t level = cpu->clic_line_ctl[i] | ESP_CPU_CLIC_LEVEL_PAD;
-        if (BIT_SET(cpu->irq_lines, i) && level > threshold && level >= best_level) {
+        if (level > threshold && level >= best_level) {
             cause = i;
             best_level = level;
         }
@@ -479,7 +627,18 @@ static void esp_cpu_clic_mret(CPURISCVState *env)
     const uint32_t mpil = extract32(env->mcause, ESP_CPU_MCAUSE_MPIL_S,
                                     ESP_CPU_MCAUSE_MPIL_LEN);
 
-    cpu->mintstatus = mpil << ESP_CPU_MINTSTATUS_MIL_S;
+    cpu->mintstatus = deposit32(cpu->mintstatus, ESP_CPU_MINTSTATUS_MIL_S,
+                                8, mpil);
+}
+
+static void esp_cpu_clic_sret(CPURISCVState *env)
+{
+    EspRISCVCPU *cpu = esp_cpu_riscv_to_cpu(env);
+    const uint32_t spil = extract32(env->scause, ESP_CPU_MCAUSE_MPIL_S,
+                                    ESP_CPU_MCAUSE_MPIL_LEN);
+
+    cpu->mintstatus = deposit32(cpu->mintstatus, ESP_CPU_MINTSTATUS_SIL_S,
+                                8, spil);
 }
 
 
@@ -500,6 +659,11 @@ static bool esp_cpu_insn_is_fpu(uint32_t insn)
     case 0x4f: /* NMADD */
     case 0x53: /* OP-FP */
         return true;
+    case 0x73: { /* SYSTEM: CSR accesses to fflags (1), frm (2), fcsr (3) */
+        const uint32_t funct3 = (insn >> 12) & 7;
+        const uint32_t csrno = insn >> 20;
+        return (funct3 & 3) != 0 && csrno >= 1 && csrno <= 3;
+    }
     default:
         return false;
     }
@@ -528,9 +692,15 @@ static void esp_cpu_do_interrupt(CPUState *cs)
 
     /* A semihosting call returns to the guest without taking a trap */
     if (cpu->clic_ext_irq && !semihost) {
-        env->mcause = deposit32(env->mcause, ESP_CPU_MCAUSE_MPIL_S,
-                                ESP_CPU_MCAUSE_MPIL_LEN,
-                                esp_cpu_clic_get_mil(cpu));
+        if (env->priv == PRV_M) {
+            env->mcause = deposit32(env->mcause, ESP_CPU_MCAUSE_MPIL_S,
+                                    ESP_CPU_MCAUSE_MPIL_LEN,
+                                    esp_cpu_clic_get_mil(cpu));
+        } else if (env->priv == PRV_S && cpu->clic_nmbits >= 1) {
+            env->scause = deposit32(env->scause, ESP_CPU_MCAUSE_MPIL_S,
+                                    ESP_CPU_MCAUSE_MPIL_LEN,
+                                    esp_cpu_clic_get_sil(cpu));
+        }
     }
 }
 
@@ -538,7 +708,7 @@ static void esp_cpu_do_interrupt(CPUState *cs)
 static uint32_t esp_cpu_select_irq_cause(EspRISCVCPU *cpu)
 {
     if (cpu->clic_ext_irq) {
-        return esp_cpu_clic_select_irq_cause(cpu);
+        return esp_cpu_clic_select_irq_cause_mode(cpu, PRV_M);
     }
 
     for (uint32_t i = 1; i <= ESP_CPU_INT_LINES_MAX; i++) {
@@ -580,86 +750,100 @@ static bool esp_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
 {
     EspRISCVCPU *cpu = ESP_CPU(cs);
     EspRISCVCPUClass *klass = ESP_CPU_GET_CLASS(cpu);
-    const uint32_t cause = esp_cpu_select_irq_cause(cpu);
-
-    if (cause == 0) {
-        return false;
-    }
-
-    /*
-     * Bridge our intmatrix-gated model to the parent RISC-V dispatcher's
-     * `mie & mip` check on IRQ_M_EXT.
-     *
-     * On the ESP32-C3, mie keeps its standard layout and the C3 intmatrix
-     * preloads MEIE in env->mie at reset; the parent's check therefore
-     * succeeds without any further help from us, and respecting whatever
-     * the guest later writes to mie keeps standard masking semantics.
-     *
-     * On the ESP32-C6, mie is repurposed as a per-line MXIE bitmap so the
-     * standard MEIE meaning is gone.  Our esp_cpu_mie_csr_write already
-     * keeps env->mie's bit 11 set after every guest write, but during the
-     * narrow window between the stock RISC-V cpu_reset (which clears
-     * env->mie) and the first guest mie write, env->mie can be 0.  Force
-     * MEIE here as a safety net so any IRQ the intmatrix raises during
-     * that window is still delivered.
-     */
     CPURISCVState *env = &cpu->parent_obj.env;
-    target_ulong saved_mie = 0;
-    const bool force_meie = cpu->mie_as_bitmap || cpu->clic_ext_irq;
-    if (force_meie) {
-        saved_mie = env->mie;
-        env->mie |= MIP_MEIP;
-    }
+    const uint32_t m_cause = esp_cpu_select_irq_cause(cpu);
 
-    const bool accepted = klass->parent_exec_interrupt(cs, interrupt_request);
-
-    if (force_meie) {
-        env->mie = saved_mie;
-    }
-
-    if (accepted) {
-        /*
-         * On CLIC-based chips (ESP32-C5), the ROM's
-         * esp_rom_route_intr_matrix() already stores CLIC interrupt
-         * numbers (raw_line + 16) in the mapping registers.  The
-         * interrupt matrix therefore outputs CLIC numbers directly,
-         * so no additional offset is needed here.
-         */
-        unsigned mode = env->mtvec & 3;
-
-        env->mcause = RISCV_EXCP_INT_FLAG | cause;
-
-        if (cpu->clic_ext_irq) {
-            const uint8_t level = cpu->clic_line_ctl[cause] | ESP_CPU_CLIC_LEVEL_PAD;
-
-            env->mcause = deposit32(env->mcause, ESP_CPU_MCAUSE_MPIL_S,
-                                    ESP_CPU_MCAUSE_MPIL_LEN,
-                                    esp_cpu_clic_get_mil(cpu));
-            cpu->mintstatus = (uint32_t)level << ESP_CPU_MINTSTATUS_MIL_S;
+    if (m_cause != 0) {
+        target_ulong saved_mie = 0;
+        const bool force_meie = cpu->mie_as_bitmap || cpu->clic_ext_irq;
+        if (force_meie) {
+            saved_mie = env->mie;
+            env->mie = (env->mie | MIP_MEIP) & ~MIP_SEIP;
         }
 
-        if (cpu->clic_ext_irq) {
-            /*
-             * A line with clicintattr.shv set takes its handler address from the
-             * table at mtvt. Any other line jumps to the base in mtvec[31:6], the
-             * same entry as exceptions, whatever mtvec's mode field holds.
-             */
-            if (cpu->clic_line_attr[cause] & ESP_CPU_CLIC_ATTR_SHV) {
-                uint32_t handler = 0;
-                cpu_memory_rw_debug(cs, cpu->mtvt + 4 * cause,
-                                    (uint8_t *)&handler, 4, false);
-                env->pc = le32_to_cpu(handler);
+        const bool accepted =
+            klass->parent_exec_interrupt(cs, interrupt_request);
+
+        if (force_meie) {
+            env->mie = saved_mie;
+        }
+
+        if (accepted) {
+            unsigned mode = env->mtvec & 3;
+
+            env->mcause = RISCV_EXCP_INT_FLAG | m_cause;
+
+            if (cpu->clic_ext_irq) {
+                const uint8_t level =
+                    cpu->clic_line_ctl[m_cause] | ESP_CPU_CLIC_LEVEL_PAD;
+
+                env->mcause = deposit32(env->mcause, ESP_CPU_MCAUSE_MPIL_S,
+                                        ESP_CPU_MCAUSE_MPIL_LEN,
+                                        esp_cpu_clic_get_mil(cpu));
+                cpu->mintstatus = deposit32(cpu->mintstatus,
+                                            ESP_CPU_MINTSTATUS_MIL_S, 8, level);
+
+                if (cpu->clic_line_attr[m_cause] & ESP_CPU_CLIC_ATTR_SHV) {
+                    uint32_t handler = 0;
+                    cpu_memory_rw_debug(cs, cpu->mtvt + 4 * m_cause,
+                                        (uint8_t *)&handler, 4, false);
+                    env->pc = le32_to_cpu(handler);
+                } else {
+                    env->pc = (env->mtvec >> 6) << 6;
+                }
             } else {
-                env->pc = (env->mtvec >> 6) << 6;
+                target_ulong base = env->mtvec >> 2 << 2;
+                env->pc = base + (mode == 1 ? 4 * m_cause : 0);
             }
-        } else {
-            target_ulong base = env->mtvec >> 2 << 2;
-            env->pc = base + (mode == 1 ? 4 * cause : 0);
+            return true;
         }
     }
 
-    /* Similarly, make sure the parent IRQ reflects the current state */
-    return accepted;
+    /* S-mode CLIC interrupts (when cliccfg.nmbits >= 1) */
+    if (cpu->clic_ext_irq && cpu->clic_nmbits >= 1 && cpu->parent_s_irq) {
+        const uint32_t s_cause =
+            esp_cpu_clic_select_irq_cause_mode(cpu, PRV_S);
+
+        if (s_cause != 0 &&
+            (env->priv < PRV_S ||
+             (env->priv == PRV_S && get_field(env->mstatus, MSTATUS_SIE)))) {
+            target_ulong saved_mie = env->mie;
+            target_ulong saved_mideleg = env->mideleg;
+
+            env->mie = (env->mie | MIP_SEIP) & ~MIP_MEIP;
+            env->mideleg |= MIP_SEIP;
+
+            const bool accepted =
+                klass->parent_exec_interrupt(cs, interrupt_request);
+
+            env->mie = saved_mie;
+            env->mideleg = saved_mideleg;
+
+            if (accepted && env->priv == PRV_S) {
+                const uint8_t level =
+                    cpu->clic_line_ctl[s_cause] | ESP_CPU_CLIC_LEVEL_PAD;
+
+                env->scause = RISCV_EXCP_INT_FLAG | s_cause;
+                env->scause = deposit32(env->scause, ESP_CPU_MCAUSE_MPIL_S,
+                                        ESP_CPU_MCAUSE_MPIL_LEN,
+                                        esp_cpu_clic_get_sil(cpu));
+                cpu->mintstatus = deposit32(cpu->mintstatus,
+                                            ESP_CPU_MINTSTATUS_SIL_S, 8, level);
+
+                if (cpu->clic_line_attr[s_cause] & ESP_CPU_CLIC_ATTR_SHV) {
+                    uint32_t handler = 0;
+                    cpu_memory_rw_debug(cs, cpu->stvt + 4 * s_cause,
+                                        (uint8_t *)&handler, 4, false);
+                    env->pc = le32_to_cpu(handler);
+                } else {
+                    env->pc = (env->stvec >> 6) << 6;
+                }
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 
@@ -691,12 +875,18 @@ static void esp_cpu_reset(void *opaque)
     cpu->dsp_status = 0;
     cpu->ext_ill = 0;
     cpu->utvt = 0;
+    cpu->stvt = 0;
+    cpu->snxti = 0;
+    cpu->sintthresh = cpu->clic_thresh_pad;
+    cpu->sscratchcsw = 0;
+    cpu->sscratchcswl = 0;
     cpu->mtvt = 0;
     cpu->mnxti = 0;
     cpu->mintstatus_alt = 0;
-    cpu->mintthresh = 0;
+    cpu->mintthresh = cpu->clic_thresh_pad;
     cpu->uintstatus = 0;
     cpu->mintstatus = 0;
+    cpu->clic_nmbits = 0;
     memset(cpu->clic_line_attr, 0, sizeof(cpu->clic_line_attr));
     memset(cpu->clic_line_ctl, 0, sizeof(cpu->clic_line_ctl));
     cpu->cc_machine.cycles = 0;
@@ -706,6 +896,9 @@ static void esp_cpu_reset(void *opaque)
     cpu->cc_user.former_time = 0;
     cpu->cc_user.former_rem_cycles = 0;
     qemu_irq_lower(cpu->parent_irq);
+    if (cpu->parent_s_irq) {
+        qemu_irq_lower(cpu->parent_s_irq);
+    }
     cpu_reset(CPU(cpu));
 }
 
@@ -719,8 +912,13 @@ static void esp_cpu_realize(DeviceState *dev, Error **errp)
 
     klass->parent_realize(dev, errp);
 
-    if (riscv_cpu_claim_interrupts(&espcpu->parent_obj, MIP_MEIP) < 0) {
-        error_report("MIP_MEIP already claimed");
+    uint64_t claim_mask = MIP_MEIP;
+    if (espcpu->parent_obj.env.misa_ext & RVS) {
+        claim_mask |= MIP_SEIP;
+        espcpu->parent_s_irq = qdev_get_gpio_in(DEVICE(espcpu), IRQ_S_EXT);
+    }
+    if (riscv_cpu_claim_interrupts(&espcpu->parent_obj, claim_mask) < 0) {
+        error_report("MIP_MEIP/MIP_SEIP already claimed");
         exit(1);
     }
 
@@ -755,6 +953,11 @@ static void esp_cpu_realize(DeviceState *dev, Error **errp)
 
     if (espcpu->clic_ext_irq) {
         espcpu->parent_obj.env.mret_hook = esp_cpu_clic_mret;
+        espcpu->parent_obj.env.sret_hook = esp_cpu_clic_sret;
+        if (!orig_scause_csr_ops.read) {
+            riscv_get_csr_ops(CSR_SCAUSE, &orig_scause_csr_ops);
+            riscv_set_csr_ops(CSR_SCAUSE, &esp_cpu_scause_csr_ops);
+        }
     }
 }
 
@@ -839,11 +1042,18 @@ static void esp_cpu_init(Object *obj)
      * registered (zero cost on PLIC SOCs since the guest never touches
      * them); the CSRs are read/written through the typed fields above. */
     riscv_set_csr_ops(ESP_CPU_CSR_UTVT,         &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_STVT,         &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_SNXTI,        &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_SINTSTATUS_A, &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_SINTTHRESH,   &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_SSCRATCHCSW,  &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_SSCRATCHCSWL, &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_MTVT,         &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_MNXTI,        &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_MINTSTATUS_A, &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_MINTTHRESH,   &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_UINTSTATUS,   &esp_cpu_csr_ops);
+    riscv_set_csr_ops(ESP_CPU_CSR_SINTSTATUS,   &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_MINTSTATUS,   &esp_cpu_csr_ops);
 
     /* Coprocessor state CSRs (ESP32-P4).  Always registered; other SOCs never
@@ -903,6 +1113,7 @@ static Property riscv_harts_props[] = {
     DEFINE_PROP_BOOL("has-pma", EspRISCVCPU, has_pma, false),
     DEFINE_PROP_BOOL("has-pmp32", EspRISCVCPU, has_pmp32, false),
     DEFINE_PROP_BOOL("clic-ext-irq", EspRISCVCPU, clic_ext_irq, false),
+    DEFINE_PROP_UINT8("clic-thresh-pad", EspRISCVCPU, clic_thresh_pad, 0),
     DEFINE_PROP_BOOL("mie-as-bitmap", EspRISCVCPU, mie_as_bitmap, false),
     DEFINE_PROP_END_OF_LIST(),
 };
