@@ -75,6 +75,9 @@ config NE2000_ISA
 config OPENCORES_ETH
     bool
 
+config ESP_EMAC
+    bool
+
 config XGMAC
     bool
 
