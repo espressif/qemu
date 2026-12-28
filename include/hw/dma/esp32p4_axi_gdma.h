@@ -12,6 +12,7 @@
 #include "hw/dma/esp_gdma.h"
 
 #define TYPE_ESP32P4_AXI_GDMA "esp32p4.axi_gdma"
+#define TYPE_ESP32S31_AXI_GDMA "esp32s31.axi_gdma"
 #define ESP32P4_AXI_GDMA(obj) OBJECT_CHECK(ESP32P4AxiGdmaState, (obj), TYPE_ESP32P4_AXI_GDMA)
 #define ESP32P4_AXI_GDMA_GET_CLASS(obj) \
     OBJECT_GET_CLASS(ESP32P4AxiGdmaClass, obj, TYPE_ESP32P4_AXI_GDMA)

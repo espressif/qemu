@@ -18,6 +18,7 @@
 #include "hw/dma/esp32p4_axi_gdma.h"
 
 #define AXI_GDMA_RAM_ADDR       0x4FF00000
+#define S31_AXI_GDMA_RAM_ADDR   0x2F000000
 #define AXI_GDMA_DATE_VALUE     36712768
 
 #define AXI_GDMA_CHAN_SIZE      0x68
@@ -197,18 +198,27 @@ static void axi_gdma_class_init(ObjectClass *klass, void *data)
                                        &axi->parent_phases);
 }
 
-static const TypeInfo axi_gdma_info = {
-    .name = TYPE_ESP32P4_AXI_GDMA,
-    .parent = TYPE_ESP_GDMA,
-    .instance_size = sizeof(ESP32P4AxiGdmaState),
-    .instance_init = axi_gdma_init,
-    .class_init = axi_gdma_class_init,
-    .class_size = sizeof(ESP32P4AxiGdmaClass),
-};
-
-static void axi_gdma_register_types(void)
+static void s31_axi_gdma_class_init(ObjectClass *klass, void *data)
 {
-    type_register_static(&axi_gdma_info);
+    ESPGdmaClass *gdma = ESP_GDMA_CLASS(klass);
+
+    gdma->ram_addr = S31_AXI_GDMA_RAM_ADDR;
 }
 
-type_init(axi_gdma_register_types)
+static const TypeInfo axi_gdma_types[] = {
+    {
+        .name = TYPE_ESP32P4_AXI_GDMA,
+        .parent = TYPE_ESP_GDMA,
+        .instance_size = sizeof(ESP32P4AxiGdmaState),
+        .instance_init = axi_gdma_init,
+        .class_init = axi_gdma_class_init,
+        .class_size = sizeof(ESP32P4AxiGdmaClass),
+    },
+    {
+        .name = TYPE_ESP32S31_AXI_GDMA,
+        .parent = TYPE_ESP32P4_AXI_GDMA,
+        .class_init = s31_axi_gdma_class_init,
+    },
+};
+
+DEFINE_TYPES(axi_gdma_types)

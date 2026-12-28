@@ -23,6 +23,7 @@
 #define TYPE_ESP32H2_ECDSA  "misc.esp32h2.ecdsa"
 #define TYPE_ESP32H4_ECDSA  "misc.esp32h4.ecdsa"
 #define TYPE_ESP32P4_ECDSA  "misc.esp32p4.ecdsa"
+#define TYPE_ESP32S31_ECDSA "misc.esp32s31.ecdsa"
 
 /* R, S, Z, QAX, QAY, in this order in the register block */
 #define ESP_ECDSA_PARAM_COUNT 5
@@ -47,7 +48,10 @@ typedef struct ESPEcdsaLayout {
     uint8_t mode_bits;
     uint8_t curve_shift;
     uint8_t curve_bits;
+    uint8_t set_k_shift;
     uint8_t set_z_shift;
+    uint8_t use_hw_key_shift;
+    uint16_t key_base;
     uint16_t mem_base;
     uint8_t mem_stride;
     uint32_t date;
@@ -63,6 +67,7 @@ typedef struct ESPEcdsaState {
     uint32_t result;
     uint32_t int_raw;
     uint32_t int_ena;
+    uint32_t sw_key[ESP_ECC_MAX_WORDS];
     uint32_t mem[ESP_ECDSA_PARAM_COUNT][ESP_ECC_MAX_WORDS];
 } ESPEcdsaState;
 

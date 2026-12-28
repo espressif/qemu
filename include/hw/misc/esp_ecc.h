@@ -23,6 +23,7 @@
 #define TYPE_ESP32H2_ECC  "misc.esp32h2.ecc"
 #define TYPE_ESP32H4_ECC  "misc.esp32h4.ecc"
 #define TYPE_ESP32P4_ECC  "misc.esp32p4.ecc"
+#define TYPE_ESP32S31_ECC "misc.esp32s31.ecc"
 
 /* The largest parameter is a P-384 coordinate */
 #define ESP_ECC_MAX_BYTES 48

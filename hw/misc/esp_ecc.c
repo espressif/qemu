@@ -321,6 +321,7 @@ static const TypeInfo esp_ecc_types[] = {
     ESP_ECC_CHIP(TYPE_ESP32H2_ECC, esp32h2_ecc_layout),
     ESP_ECC_CHIP(TYPE_ESP32H4_ECC, esp_ecc_p384_layout),
     ESP_ECC_CHIP(TYPE_ESP32P4_ECC, esp_ecc_p384_layout),
+    ESP_ECC_CHIP(TYPE_ESP32S31_ECC, esp_ecc_p384_layout),
 };
 
 DEFINE_TYPES(esp_ecc_types)
