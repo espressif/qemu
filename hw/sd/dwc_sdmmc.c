@@ -167,6 +167,10 @@ REG32(SDMMC_BACK_END_POWER, 0x104)
 REG32(SDMMC_UHS_REG_EXT, 0x108)
 REG32(SDMMC_EMMC_DDR_REG, 0x10c)
 REG32(SDMMC_ENABLE_SHIFT, 0x110)
+REG32(SDMMC_CLK_EDGE_SEL, 0x800)
+REG32(SDMMC_RAW_INTS, 0x804)
+REG32(SDMMC_DLL_CLK_CONF, 0x808)
+REG32(SDMMC_DLL_CONF, 0x80c)
 
 #define SDMMC_INTMASK_IO_SLOT1  BIT(17)
 #define SDMMC_INTMASK_IO_SLOT0  BIT(16)
@@ -216,6 +220,7 @@ static void dwc_sdmmc_handle_reset(DWCSDMMCState *s)
     if (s->ctrl & reset_mask) {
         /* just clear it */
         s->ctrl &= ~reset_mask;
+        s->data_transfer_active = false;
     }
 }
 
@@ -230,11 +235,12 @@ static void dwc_sdmmc_update_irq(DWCSDMMCState *s)
     qemu_set_irq(s->irq, irq);
 }
 
-static void dwc_sdmmc_handle_cmd(DWCSDMMCState *s)
+static bool dwc_sdmmc_handle_cmd(DWCSDMMCState *s)
 {
     SDRequest request;
     uint8_t resp[16];
     int rlen;
+    bool ok = false;
     DEBUG("%s: hw_cmd=0x%08x\n", __func__, s->cmd);
     sdmmc_hw_cmd_t hw_cmd = dwc_sdmmc_get_hw_cmd(s);
     if (hw_cmd.update_clk_reg) {
@@ -253,16 +259,19 @@ static void dwc_sdmmc_handle_cmd(DWCSDMMCState *s)
             if (rlen == 4 && !hw_cmd.response_long) {
                 s->resp[0] = ldl_be_p(&resp[0]);
                 s->resp[1] = s->resp[2] = s->resp[3] = 0;
-
+                ok = true;
             } else if (rlen == 16 && hw_cmd.response_long) {
                 s->resp[0] = ldl_be_p(&resp[12]);
                 s->resp[1] = ldl_be_p(&resp[8]);
                 s->resp[2] = ldl_be_p(&resp[4]);
                 s->resp[3] = ldl_be_p(&resp[0]);
+                ok = true;
             } else {
                 s->rintsts |= SDMMC_INTMASK_RTO;
                 goto done;
             }
+        } else {
+            ok = true;
         }
     }
 
@@ -270,6 +279,7 @@ done:
     DEBUG("%s: ending with rinsts=0x%04x\n", __func__, s->rintsts);
     s->cmd = FIELD_DP32(s->cmd, SDMMC_CMD, START, 0);
     dwc_sdmmc_update_irq(s);
+    return ok;
 }
 
 static void dwc_sdmmc_update_bytes_left(DWCSDMMCState *s, size_t bytes_done)
@@ -282,6 +292,7 @@ static void dwc_sdmmc_update_bytes_left(DWCSDMMCState *s, size_t bytes_done)
     DEBUG("%s: bytes_left = %d\n", __func__, (unsigned) s->bytes_left);
     if (s->bytes_left == 0) {
         DEBUG("%s: bytes_left = 0, setting SDMMC_INTMASK_DATA_OVER\n", __func__);
+        s->data_transfer_active = false;
         s->rintsts |= SDMMC_INTMASK_DATA_OVER;
     }
 }
@@ -334,6 +345,9 @@ static size_t dwc_sdmmc_handle_one_desc(DWCSDMMCState *s, hwaddr desc_addr, sdmm
 
     /* Update DMAC bits */
     s->idsts |= is_write ? SDMMC_IDMAC_INTMASK_TI : SDMMC_IDMAC_INTMASK_RI;
+    if (s->idsts & s->idinten & (SDMMC_IDMAC_INTMASK_TI | SDMMC_IDMAC_INTMASK_RI)) {
+        s->idsts |= SDMMC_IDMAC_INTMASK_NI;
+    }
 
     return num_done;
 
@@ -382,22 +396,11 @@ static void dwc_sdmmc_maybe_autostop(DWCSDMMCState *s)
 {
     sdmmc_hw_cmd_t hw_cmd = dwc_sdmmc_get_hw_cmd(s);
     if (hw_cmd.send_auto_stop && s->bytes_left == 0) {
-        /* First save current command registers */
-        uint32_t saved_cmd = s->cmd;
-        uint32_t saved_arg = s->cmdarg;
+        SDRequest request = { .cmd = 12, .arg = 0 };
+        uint8_t resp[16];
 
-        /* Prepare stop command (CMD12) */
-        sdmmc_hw_cmd_t auto_stop_cmd = hw_cmd;
-        auto_stop_cmd.cmd_index = 12;
-        memcpy(&s->cmd, &auto_stop_cmd, sizeof(s->cmd));
-        s->cmdarg = 0;
-
-        /* Put the command on SD bus */
-        dwc_sdmmc_handle_cmd(s);
-
-        /* Restore command values */
-        s->cmd = saved_cmd;
-        s->cmdarg = saved_arg;
+        /* Put the auto-stop command (CMD12) on SD bus without clobbering RESP0 */
+        sdbus_do_command(&s->sdbus, &request, resp);
 
         /* Set IRQ status bit for automatic stop done */
         s->rintsts |= SDMMC_INTMASK_ACD;
@@ -417,24 +420,65 @@ static void dwc_sdmmc_write(void *opaque, hwaddr offset,
             dwc_sdmmc_update_irq(s);
             break;
 
+        case A_SDMMC_CLKDIV:
+            s->clkdiv = value;
+            break;
+
         case A_SDMMC_CLKSRC:
             s->clksrc = value;
+            break;
+
+        case A_SDMMC_CLKENA:
+            s->clkena = value;
+            break;
+
+        case A_SDMMC_TMOUT:
+            s->tmout = value;
+            break;
+
+        case A_SDMMC_CTYPE:
+            s->ctype = value;
+            break;
+
+        case A_SDMMC_FIFOTH:
+            s->fifoth = value;
+            break;
+
+        case A_SDMMC_UHS_REG:
+            s->uhs = value;
+            break;
+
+        case A_SDMMC_RST_N:
+            s->rst_n = value;
+            break;
+
+        case A_SDMMC_BMOD:
+            if (value & BIT(0)) {
+                s->data_transfer_active = false;
+            }
+            /* SWR (bit 0) self-clears */
+            s->bmod = value & ~BIT(0);
             break;
 
         case A_SDMMC_CMD: {
             s->cmd = value;
             if (FIELD_EX32(value, SDMMC_CMD, START)) {
-                dwc_sdmmc_handle_cmd(s);
-                dwc_sdmmc_handle_dma(s);
-                dwc_sdmmc_maybe_autostop(s);
+                sdmmc_hw_cmd_t hw_cmd = dwc_sdmmc_get_hw_cmd(s);
+                if (dwc_sdmmc_handle_cmd(s) && hw_cmd.data_expected) {
+                    s->data_transfer_active = true;
+                    dwc_sdmmc_handle_dma(s);
+                    dwc_sdmmc_maybe_autostop(s);
+                }
                 dwc_sdmmc_update_irq(s);
             }
             break;
         }
         case A_SDMMC_PLDMND:
-            dwc_sdmmc_handle_dma(s);
-            dwc_sdmmc_maybe_autostop(s);
-            dwc_sdmmc_update_irq(s);
+            if (s->data_transfer_active) {
+                dwc_sdmmc_handle_dma(s);
+                dwc_sdmmc_maybe_autostop(s);
+                dwc_sdmmc_update_irq(s);
+            }
             break;
 
         case A_SDMMC_CMDARG:
@@ -475,6 +519,30 @@ static void dwc_sdmmc_write(void *opaque, hwaddr offset,
             s->blksiz = value;
             break;
 
+        case A_SDMMC_CARDTHRCTL:
+            s->cardthrctl = value;
+            break;
+
+        case A_SDMMC_EMMC_DDR_REG:
+            s->emmcddr = value;
+            break;
+
+        case A_SDMMC_ENABLE_SHIFT:
+            s->enshift = value;
+            break;
+
+        case A_SDMMC_CLK_EDGE_SEL:
+            s->clk_edge_sel = value;
+            break;
+
+        case A_SDMMC_DLL_CLK_CONF:
+            s->dll_clk_conf = value;
+            break;
+
+        case A_SDMMC_DLL_CONF:
+            s->dll_conf = value & BIT(0);
+            break;
+
         default:
             qemu_log_mask(LOG_UNIMP, "%s: write@0x%02x value=0x%08x\n", __func__, (uint32_t) offset, (uint32_t) value);
     }
@@ -488,8 +556,16 @@ static uint64_t dwc_sdmmc_read(void *opaque, hwaddr offset,
     switch (offset) {
         case A_SDMMC_CTRL:
             return s->ctrl;
+        case A_SDMMC_CLKDIV:
+            return s->clkdiv;
         case A_SDMMC_CLKSRC:
             return s->clksrc;
+        case A_SDMMC_CLKENA:
+            return s->clkena;
+        case A_SDMMC_TMOUT:
+            return s->tmout;
+        case A_SDMMC_CTYPE:
+            return s->ctype;
         case A_SDMMC_INTMASK:
             return s->intmask;
         case A_SDMMC_CMD:
@@ -502,6 +578,25 @@ static uint64_t dwc_sdmmc_read(void *opaque, hwaddr offset,
             return s->rintsts;
         case A_SDMMC_MINTSTS:
             return s->intmask & s->rintsts;
+        case A_SDMMC_STATUS:
+            /* FIFO empty, TX watermark ready, DAT3 high, card/FSM not busy */
+            return 0x00000106;
+        case A_SDMMC_FIFOTH:
+            return s->fifoth;
+        case A_SDMMC_CDETECT:
+            return 0;
+        case A_SDMMC_WRTPRT:
+            return 0;
+        case A_SDMMC_VERID:
+            return 0x5432270A;
+        case A_SDMMC_HCON:
+            return 0x03444CC3;
+        case A_SDMMC_UHS_REG:
+            return s->uhs;
+        case A_SDMMC_RST_N:
+            return s->rst_n;
+        case A_SDMMC_BMOD:
+            return s->bmod;
         case A_SDMMC_IDSTS:
             return s->idsts;
         case A_SDMMC_IDINTEN:
@@ -514,6 +609,20 @@ static uint64_t dwc_sdmmc_read(void *opaque, hwaddr offset,
             return s->dbaddr;
         case A_SDMMC_DSCADDR:
             return s->dscaddr;
+        case A_SDMMC_CARDTHRCTL:
+            return s->cardthrctl;
+        case A_SDMMC_EMMC_DDR_REG:
+            return s->emmcddr;
+        case A_SDMMC_ENABLE_SHIFT:
+            return s->enshift;
+        case A_SDMMC_CLK_EDGE_SEL:
+            return s->clk_edge_sel;
+        case A_SDMMC_RAW_INTS:
+            return s->rintsts;
+        case A_SDMMC_DLL_CLK_CONF:
+            return s->dll_clk_conf;
+        case A_SDMMC_DLL_CONF:
+            return s->dll_conf | BIT(1); /* dll_cal_end = 1 */
         default:
             qemu_log_mask(LOG_UNIMP, "%s: read@0x%02x\n", __func__, (uint32_t) offset);
     }
@@ -555,24 +664,42 @@ static void dwc_sdmmc_reset(DeviceState *dev)
     DWCSDMMCState *s = DWC_SDMMC(dev);
     s->cmd = 0;
     s->cmdarg = 0;
+    s->clkdiv = 0;
+    s->clksrc = 0;
+    s->clkena = 0;
+    s->tmout = 0xFFFFFF40;
+    s->ctype = 0;
     s->intmask = 0;
     s->rintsts = 0;
     s->ctrl = 0;
+    s->fifoth = 0;
+    s->uhs = 0;
+    s->rst_n = 0x3;
+    s->bmod = 0;
     s->bytes_left = 0;
+    s->data_transfer_active = false;
     s->idinten = 0;
     s->idsts = 0;
     s->blksiz = 512;
     s->bytcnt = 0;
     s->dbaddr = 0;
+    s->dscaddr = 0;
     s->pldmnd = 0;
+    s->cardthrctl = 0;
+    s->emmcddr = 0;
+    s->enshift = 0;
+    s->clk_edge_sel = 0x00820200;
+    s->dll_clk_conf = 0;
+    s->dll_conf = 0;
     memset(s->resp, 0, sizeof(s->resp));
+    dwc_sdmmc_update_irq(s);
 }
 
 static void dwc_sdmmc_class_init(ObjectClass *klass, void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
-    dc->legacy_reset = dwc_sdmmc_reset;
+    device_class_set_legacy_reset(dc, dwc_sdmmc_reset);
     device_class_set_props(dc, dwc_sdmmc_properties);
 }
 

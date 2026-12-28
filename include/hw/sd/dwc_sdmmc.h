@@ -35,12 +35,20 @@ typedef struct DWCSDMMCState {
     qemu_irq irq;
 
     uint32_t ctrl;
+    uint32_t clkdiv;
     uint32_t clksrc;
+    uint32_t clkena;
+    uint32_t tmout;
+    uint32_t ctype;
     uint32_t cmd;
     uint32_t cmdarg;
     uint32_t resp[4];
     uint32_t intmask;
     uint32_t rintsts;
+    uint32_t fifoth;
+    uint32_t uhs;
+    uint32_t rst_n;
+    uint32_t bmod;
     uint32_t dbaddr;
     uint32_t dscaddr;
     uint32_t blksiz;
@@ -48,8 +56,15 @@ typedef struct DWCSDMMCState {
     uint32_t pldmnd;
     uint32_t idinten;
     uint32_t idsts;
+    uint32_t cardthrctl;
+    uint32_t emmcddr;
+    uint32_t enshift;
+    uint32_t clk_edge_sel;
+    uint32_t dll_clk_conf;
+    uint32_t dll_conf;
 
     size_t bytes_left;
+    bool data_transfer_active;
 
 
 } DWCSDMMCState;
