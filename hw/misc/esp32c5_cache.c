@@ -114,7 +114,7 @@ static const MemoryRegionOps esp32c5_cache_ops = {
 };
 
 
-/* No cache_mem_ops needed — dcache is plain RAM for emulation. */
+/* External memory window (0x42000000) is backed by esp32c5_spi_mem's IOMMU. */
 
 
 static void esp32c5_cache_reset_hold(Object *obj, ResetType type)
@@ -126,15 +126,6 @@ static void esp32c5_cache_reset_hold(Object *obj, ResetType type)
 
 static void esp32c5_cache_realize(DeviceState *dev, Error **errp)
 {
-    ESP32C5CacheState *s = ESP32C5_CACHE(dev);
-
-    if (s->dcache_base == 0) {
-        s->dcache_base = ESP32C5_DCACHE_BASE;
-    }
-    memory_region_init_ram(&s->dcache, OBJECT(s),
-                           "cpu0-dcache", ESP32C5_EXTMEM_REGION_SIZE,
-                           &error_abort);
-
     esp32c5_cache_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
 }
 

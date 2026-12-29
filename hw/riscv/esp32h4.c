@@ -40,6 +40,7 @@
 #include "hw/misc/esp32h4_pcr.h"
 #include "hw/misc/esp32h4_lp.h"
 #include "hw/misc/esp32h4_spi_mem.h"
+#include "hw/misc/ssi_psram.h"
 #include "hw/misc/esp32h4_i2c_ana_mst.h"
 #include "hw/misc/esp32h4_jtag.h"
 #include "hw/misc/esp32h4_modem.h"
@@ -125,6 +126,7 @@ struct Esp32H4MachineState {
     ESP32H4SpiMemState spi_mem;
     ESP32H4I2cAnaMstState i2c_ana_mst;
     ESP32H4ModemState modem;
+    SsiPsramState *psram;
 };
 
 #define TYPE_ESP32H4_MACHINE MACHINE_TYPE_NAME("esp32h4")
@@ -539,10 +541,23 @@ static void esp32h4_init_spi_flash(Esp32H4MachineState *ms, BlockBackend *blk)
 
     DeviceState *flash_dev = qdev_new(flash_model);
     qdev_prop_set_drive(flash_dev, "drive", blk);
-    qdev_prop_set_uint8(flash_dev, "cs", 1);
+    qdev_prop_set_uint8(flash_dev, "cs", 0);
     qdev_realize(flash_dev, spi_bus, &error_fatal);
     qdev_connect_gpio_out_named(spi_master, SSI_GPIO_CS, 0,
                                 qdev_get_gpio_in_named(flash_dev, SSI_GPIO_CS, 0));
+}
+
+static void esp32h4_init_psram(Esp32H4MachineState *ms, uint32_t size_mbytes)
+{
+    DeviceState *spi_master = DEVICE(&ms->spi1);
+    BusState *spi_bus = qdev_get_child_bus(spi_master, "spi");
+    DeviceState *psram = qdev_new(TYPE_SSI_PSRAM);
+    qdev_prop_set_uint32(psram, "size_mbytes", size_mbytes);
+    qdev_prop_set_uint8(psram, "cs", 1);
+    qdev_realize(psram, spi_bus, &error_fatal);
+    ms->psram = SSI_PSRAM(psram);
+    qdev_connect_gpio_out_named(spi_master, SSI_GPIO_CS, 1,
+                                qdev_get_gpio_in_named(psram, SSI_GPIO_CS, 0));
 }
 
 static void esp32h4_init_openeth(Esp32H4MachineState *ms)
@@ -858,14 +873,9 @@ static void esp32h4_machine_init(MachineState *machine)
                                 &ms->qemu_delay_mmio);
 
     object_initialize_child(OBJECT(machine), "extmem", &ms->cache, TYPE_ESP32H4_CACHE);
-    if (blk) {
-        ms->cache.flash_blk = blk;
-    }
     sysbus_realize(SYS_BUS_DEVICE(&ms->cache), &error_fatal);
     memory_region_add_subregion_overlap(sys_mem, DR_REG_EXTMEM_BASE,
         sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->cache), 0), 0);
-    memory_region_add_subregion_overlap(sys_mem, ms->cache.dcache_base,
-                                        &ms->cache.dcache, 0);
 
     esp32h4_load_firmware(machine);
 
@@ -1005,6 +1015,9 @@ static void esp32h4_machine_init(MachineState *machine)
         if (blk) {
             esp32h4_init_spi_flash(ms, blk);
         }
+        if (machine->ram_size > 0) {
+            esp32h4_init_psram(ms, (uint32_t)(machine->ram_size / MiB));
+        }
     }
 
     /* UARTs */
@@ -1067,10 +1080,15 @@ static void esp32h4_machine_init(MachineState *machine)
         if (blk) {
             ms->spi_mem.parent.flash_blk = blk;
         }
-        ms->spi_mem.parent.dcache_mr = &ms->cache.dcache;
+        if (ms->psram) {
+            ms->spi_mem.parent.psram = ms->psram;
+        }
         sysbus_realize(SYS_BUS_DEVICE(&ms->spi_mem), &error_fatal);
         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->spi_mem), 0);
         memory_region_add_subregion_overlap(sys_mem, ESP32H4_SPI_MEM_BASE, mr, 0);
+        memory_region_add_subregion_overlap(sys_mem,
+                                            memmap[ESP32H4_MEMREGION_DCACHE].base,
+                                            &ms->spi_mem.parent.dcache, 0);
     }
 
     /* I2C Analog Master */
@@ -1082,7 +1100,20 @@ static void esp32h4_machine_init(MachineState *machine)
 
     /* GDMA */
     {
-        object_property_set_link(OBJECT(&ms->gdma), "soc_mr", OBJECT(dram), &error_abort);
+        MemoryRegion *dma_view = g_new(MemoryRegion, 1);
+        MemoryRegion *dma_dram = g_new(MemoryRegion, 1);
+        MemoryRegion *dma_dcache = g_new(MemoryRegion, 1);
+
+        memory_region_init(dma_view, OBJECT(ms), "esp32h4.gdma-view", UINT64_MAX);
+        memory_region_init_alias(dma_dram, OBJECT(ms), "esp32h4.gdma-dram", dram, 0,
+                                 memmap[ESP32H4_MEMREGION_DRAM].size);
+        memory_region_add_subregion(dma_view, memmap[ESP32H4_MEMREGION_DRAM].base, dma_dram);
+        memory_region_init_alias(dma_dcache, OBJECT(ms), "esp32h4.gdma-dcache",
+                                 &ms->spi_mem.parent.dcache, 0,
+                                 memmap[ESP32H4_MEMREGION_DCACHE].size);
+        memory_region_add_subregion(dma_view, memmap[ESP32H4_MEMREGION_DCACHE].base, dma_dcache);
+
+        object_property_set_link(OBJECT(&ms->gdma), "soc_mr", OBJECT(dma_view), &error_abort);
         sysbus_realize(SYS_BUS_DEVICE(&ms->gdma), &error_fatal);
         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->gdma), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_GDMA_BASE, mr, 0);
@@ -1203,6 +1234,25 @@ static void esp32h4_machine_init(MachineState *machine)
     create_unimplemented_device("esp32h4.clic_area", 0x20000000, 0x1000000);
 }
 
+static ram_addr_t esp32h4_fixup_ram_size(ram_addr_t requested_size)
+{
+    if (requested_size == 0) {
+        return 0;
+    } else if (requested_size <= 2 * MiB) {
+        return 2 * MiB;
+    } else if (requested_size <= 4 * MiB) {
+        return 4 * MiB;
+    } else if (requested_size <= 8 * MiB) {
+        return 8 * MiB;
+    } else if (requested_size <= 16 * MiB) {
+        return 16 * MiB;
+    } else if (requested_size <= 32 * MiB) {
+        return 32 * MiB;
+    }
+    qemu_log("RAM size larger than 32 MB not supported\n");
+    return 32 * MiB;
+}
+
 static void esp32h4_machine_class_init(ObjectClass *oc, void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
@@ -1213,7 +1263,8 @@ static void esp32h4_machine_class_init(ObjectClass *oc, void *data)
     mc->min_cpus = 1;
     mc->max_cpus = ESP32H4_CPU_COUNT;
     mc->default_cpus = ESP32H4_CPU_COUNT;
-    mc->default_ram_size = 320 * 1024;
+    mc->default_ram_size = 0;
+    mc->fixup_ram_size = esp32h4_fixup_ram_size;
 }
 
 static const TypeInfo esp32h4_info = {

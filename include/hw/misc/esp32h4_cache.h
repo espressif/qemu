@@ -66,11 +66,7 @@
 
 typedef struct {
     SysBusDevice parent;
-    BlockBackend *flash_blk;
     MemoryRegion iomem;
-
-    hwaddr       dcache_base;
-    MemoryRegion dcache;
 
     uint32_t regs[ESP32H4_CACHE_REG_COUNT];
 } ESP32H4CacheState;

@@ -30,14 +30,9 @@
 
 typedef struct {
     SysBusDevice parent;
-    BlockBackend *flash_blk;
     MemoryRegion iomem;
 
     bool         icache_enable;
-    hwaddr       dcache_base;
-    hwaddr       icache_base;
-    MemoryRegion dcache;
-
     uint32_t regs[ESP32C5_CACHE_REG_COUNT];
 } ESP32C5CacheState;
 

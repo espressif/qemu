@@ -160,15 +160,6 @@ static void esp32h4_cache_reset_hold(Object *obj, ResetType type)
 
 static void esp32h4_cache_realize(DeviceState *dev, Error **errp)
 {
-    ESP32H4CacheState *s = ESP32H4_CACHE(dev);
-
-    if (s->dcache_base == 0) {
-        s->dcache_base = ESP32H4_DCACHE_BASE;
-    }
-    memory_region_init_ram(&s->dcache, OBJECT(s),
-                           "cpu0-dcache", ESP32H4_EXTMEM_REGION_SIZE,
-                           &error_abort);
-
     esp32h4_cache_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
 }
 
