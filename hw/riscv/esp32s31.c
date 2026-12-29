@@ -591,6 +591,11 @@ static void esp32s31_machine_init(MachineState *machine)
             object_property_set_bool(cpu_obj, "zcd", false, &error_abort);
             object_property_set_bool(cpu_obj, "zcf", true, &error_abort);
             object_property_set_bool(cpu_obj, "zicsr", true, &error_abort);
+            object_property_set_bool(cpu_obj, "xesploop", true, &error_abort);
+            if (i == 1) {
+                object_property_set_bool(cpu_obj, "xespv2p2", true,
+                                         &error_abort);
+            }
         }
 
         CPUState *cs = CPU(&ms->cpu[i]);
