@@ -4,7 +4,6 @@
 #include "exec/exec-all.h"
 #include "disas/disas.h"
 #include "tcg/tcg-op.h"
-#include "tcg/tcg-temp-internal.h"
 #include "qemu/log.h"
 #include "qemu/bitops.h"
 #include "qemu/qemu-print.h"
@@ -458,16 +457,12 @@ static void translate_zero(DisasContext *dc, const OpcodeArg arg[], const uint32
     {
         TCGv_i32 dummy = tcg_constant_i32(0);
         gen_helper_zero_s3(tcg_env, index, dummy);
-        tcg_temp_free_i32(dummy);
 
     } else
     {
         TCGv_i32 qr_index = tcg_constant_i32((uint32_t)arg[0].imm);
         gen_helper_zero_s3(tcg_env, index, qr_index);
-        tcg_temp_free_i32(qr_index);
     }
-
-    tcg_temp_free_i32(index);
 }
 
 
@@ -560,8 +555,6 @@ static void translate_wur(DisasContext *dc, const OpcodeArg arg[], const uint32_
     TCGv_i32 wur_addr = tcg_constant_i32(par[0]);
     
     gen_helper_wur_s3(tcg_env, arg[0].in, wur_addr);
-    
-    tcg_temp_free_i32(wur_addr);
 }
 
 uint32_t HELPER(rur_s3)(CPUXtensaState *env, uint32_t wrur_reg)
@@ -634,8 +627,6 @@ static void translate_rur(DisasContext *dc, const OpcodeArg arg[], const uint32_
     TCGv_i32 rur_addr = tcg_constant_i32(par[0]);
     
     gen_helper_rur_s3( arg[0].out, tcg_env, rur_addr);
-    
-    tcg_temp_free_i32(rur_addr);
 }
 
 static void translate_vld_64_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -667,10 +658,6 @@ static void translate_vld_64_s3(DisasContext *dc, const OpcodeArg arg[], const u
         qemu_log_mask(LOG_GUEST_ERROR, "unknown instruction extension (pc = %08x)\n", dc->pc);
         gen_exception_cause(dc, ILLEGAL_INSTRUCTION_CAUSE);
     }
-    tcg_temp_free_i64(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(index);
-    tcg_temp_free_i32(low_high);
 }
 
 static void translate_vldhbc_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -692,10 +679,6 @@ static void translate_vldhbc_s3(DisasContext *dc, const OpcodeArg arg[], const u
         index = tcg_constant_i32((uint32_t)arg[i].imm);
 
         gen_helper_vldhbc_16_s3(tcg_env, index, data);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
     }
 
     tcg_gen_addi_i32(arg[2].out, arg[2].in, 16);
@@ -733,10 +716,6 @@ static void translate_vldbc_s3(DisasContext *dc, const OpcodeArg arg[], const ui
 
     gen_helper_vldbc_s3(tcg_env, index, data, ldbc_type);
 
-    tcg_temp_free_i32(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(index);
-
     if (par[0] == addr_ip)
     {
         tcg_gen_addi_i32(arg[1].out, arg[1].in, arg[2].imm);
@@ -770,11 +749,6 @@ static void translate_vst_64_s3(DisasContext *dc, const OpcodeArg arg[], const u
 
     gen_helper_vst_64_s3(data, tcg_env, index, low_high);
     tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-    tcg_temp_free_i64(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(index);
-    tcg_temp_free_i32(low_high);
 
     if (par[0] == addr_ip)
     {
@@ -811,11 +785,6 @@ static void translate_vld_128_s3(DisasContext *dc, const OpcodeArg arg[], const 
         TCGv_i32 low_high = tcg_constant_i32(i);
 
         gen_helper_vld_64_s3(tcg_env, index, data, low_high);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
     }
 
     if (par[0] == addr_ip)
@@ -854,11 +823,6 @@ static void translate_ld_qr_s3(DisasContext *dc, const OpcodeArg arg[], const ui
         TCGv_i32 low_high = tcg_constant_i32(i);
 
         gen_helper_vld_64_s3(tcg_env, index, data, low_high);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
     }
 }
 
@@ -885,17 +849,11 @@ static void translate_ld_usar_128_s3(DisasContext *dc, const OpcodeArg arg[], co
 
         gen_helper_vld_64_s3(tcg_env, index, data, low_high);
 
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
-
     }
 
     TCGv_i32 sar = tcg_temp_new_i32();
     tcg_gen_andi_i32(sar, arg[1].in, 0xf);
     gen_helper_set_sar_byte_s3(tcg_env, sar);
-    tcg_temp_free_i32(sar);
 
     if (par[0] == addr_ip)
     {
@@ -932,11 +890,6 @@ static void translate_ldqa_128_s3(DisasContext *dc, const OpcodeArg arg[], const
         TCGv_i32 low_high = tcg_constant_i32(i);
 
         gen_helper_ldqa_64_s3(tcg_env, data_type, data, low_high);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(data_type);
-        tcg_temp_free_i32(low_high);
     }
 
     if (par[0] == addr_ip)
@@ -975,11 +928,6 @@ static void translate_vst_128_s3(DisasContext *dc, const OpcodeArg arg[], const 
 
         gen_helper_vst_64_s3(data, tcg_env, index, low_high);
         tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
     }
 
     if (par[0] == addr_ip)
@@ -1018,11 +966,6 @@ static void translate_st_qr_s3(DisasContext *dc, const OpcodeArg arg[], const ui
 
         gen_helper_vst_64_s3(data, tcg_env, index, low_high);
         tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
     }
 }
 
@@ -1041,9 +984,6 @@ static void translate_mv_qr_s3(DisasContext *dc, const OpcodeArg arg[], const ui
         TCGv_i32 qx = tcg_constant_i32((uint32_t)arg[1].imm);
 
         gen_helper_mv_qr_s3(tcg_env, qv, qx);
-
-        tcg_temp_free_i32(qv);
-        tcg_temp_free_i32(qx);
 }
 
 uint64_t HELPER(fft_vst_64_s3)(CPUXtensaState *env, uint32_t qv, uint32_t sar2,
@@ -1095,13 +1035,6 @@ static void translate_fft_vst_decp_s3(DisasContext *dc, const OpcodeArg arg[], c
     tcg_gen_qemu_st_i64(data_low, addr_low, dc->cring, mop_low);
     tcg_gen_qemu_st_i64(data_high, addr_high, dc->cring, mop_high);
 
-    tcg_temp_free_i64(data_low);
-    tcg_temp_free_i32(addr_low);
-    tcg_temp_free_i64(data_high);
-    tcg_temp_free_i32(addr_high);
-    tcg_temp_free_i32(qv);
-    tcg_temp_free_i32(low_high);
-
     tcg_gen_subi_i32(arg[1].out, arg[1].in, 16);
 }
 
@@ -1124,8 +1057,6 @@ static void translate_ldf_128_ip(DisasContext *dc, const OpcodeArg arg[], const 
         get_f32_o1(arg, arg32, 3 - i);
         tcg_gen_qemu_ld_tl(arg32[3 - i].out, addr, dc->cring, mop);
         put_f32_o1(arg, arg32, 3 - i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_addi_i32(arg[4].out, arg[4].in, arg[5].imm);
 }
@@ -1149,8 +1080,6 @@ static void translate_stf_128_ip(DisasContext *dc, const OpcodeArg arg[], const 
         get_f32_i1(arg, arg32, 3 - i);
         tcg_gen_qemu_st_tl(arg32[3 - i].in, addr, dc->cring, mop);
         put_f32_i1(arg, arg32, 3 - i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_addi_i32(arg[4].out, arg[4].in, arg[5].imm);
 }
@@ -1174,8 +1103,6 @@ static void translate_ldf_64_ip(DisasContext *dc, const OpcodeArg arg[], const u
         get_f32_o1(arg, arg32, 1 - i);
         tcg_gen_qemu_ld_tl(arg32[1 - i].out, addr, dc->cring, mop);
         put_f32_o1(arg, arg32, 1 - i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_addi_i32(arg[2].out, arg[2].in, arg[3].imm);
 }
@@ -1199,8 +1126,6 @@ static void translate_stf_64_ip(DisasContext *dc, const OpcodeArg arg[], const u
         get_f32_i1(arg, arg32, 1 - i);
         tcg_gen_qemu_st_tl(arg32[1 - i].in, addr, dc->cring, mop);
         put_f32_i1(arg, arg32, 1 - i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_addi_i32(arg[2].out, arg[2].in, arg[3].imm);
 }
@@ -1225,8 +1150,6 @@ static void translate_ldf_128_xp(DisasContext *dc, const OpcodeArg arg[],
         get_f32_o1(arg, arg32, 3 - i);
         tcg_gen_qemu_ld_tl(arg32[3 - i].out, addr, dc->cring, mop);
         put_f32_o1(arg, arg32, 3 - i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_add_i32(arg[4].out, arg[4].in, arg[5].in);
 }
@@ -1250,8 +1173,6 @@ static void translate_stf_128_xp(DisasContext *dc, const OpcodeArg arg[], const 
         get_f32_i1(arg, arg32, 3 - i);
         tcg_gen_qemu_st_tl(arg32[3 - i].in, addr, dc->cring, mop);
         put_f32_i1(arg, arg32, 3 - i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_add_i32(arg[4].out, arg[4].in, arg[5].in);
 }
@@ -1275,8 +1196,6 @@ static void translate_ldf_64_xp(DisasContext *dc, const OpcodeArg arg[], const u
             get_f32_o1(arg, arg32, 1-i);
             tcg_gen_qemu_ld_tl(arg32[1-i].out, addr, dc->cring, mop);
             put_f32_o1(arg, arg32, 1-i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_add_i32(arg[2].out, arg[2].in, arg[3].in);
 }
@@ -1300,8 +1219,6 @@ static void translate_stf_64_xp(DisasContext *dc, const OpcodeArg arg[], const u
         get_f32_i1(arg, arg32, 1-i);
         tcg_gen_qemu_st_tl(arg32[1-i].in, addr, dc->cring, mop);
         put_f32_i1(arg, arg32, 1-i);
-
-        tcg_temp_free_i32(addr);
     }
     tcg_gen_add_i32(arg[2].out, arg[2].in, arg[3].in);
 }
@@ -1372,9 +1289,6 @@ static void translate_mov_qacc_s3(DisasContext *dc, const OpcodeArg arg[], const
 
         gen_helper_mov_qacc_s3(tcg_env, data_type, qr_index);
 
-        tcg_temp_free_i32(qr_index);
-        tcg_temp_free_i32(data_type);
-
 }
 
 void HELPER(movi_q_s3)(CPUXtensaState *env, uint32_t qr_index, uint32_t sel, uint32_t data)
@@ -1403,8 +1317,6 @@ static void translate_movi_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     {
         gen_helper_movi_q_s3(tcg_env, qr_index, sel, arg[1].in);
     }
-    tcg_temp_free_i32(qr_index);
-    tcg_temp_free_i32(sel);
 }
 
 void HELPER(vzip_s3)(CPUXtensaState *env, uint32_t qs0, uint32_t qs1, uint32_t width)
@@ -1506,9 +1418,6 @@ static void translate_zip_s3(DisasContext *dc, const OpcodeArg arg[], const uint
     {
         gen_helper_vunzip_s3(tcg_env, qs0, qs1, width);
     }
-    tcg_temp_free_i32(qs0);
-    tcg_temp_free_i32(qs1);
-    tcg_temp_free_i32(width);
 }
 
 
@@ -1626,11 +1535,6 @@ static void store_qreg_to_memory(DisasContext *dc, const OpcodeArg arg[])
 
         gen_helper_vst_64_s3(data, tcg_env, index, low_high);
         tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
     }
 }
 
@@ -1656,11 +1560,6 @@ static void load_qreg_from_memory(DisasContext *dc, const OpcodeArg arg[])
         TCGv_i32 low_high = tcg_constant_i32(i);
 
         gen_helper_vld_64_s3(tcg_env, index, data, low_high);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
-        tcg_temp_free_i32(low_high);
     }    
 }
 
@@ -1691,11 +1590,6 @@ static void translate_vadds_s3(DisasContext *dc, const OpcodeArg arg[], const ui
     {
         gen_helper_vsubs_s3(tcg_env, qz, qx, qy, op_type);
     }
-
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
     
     if (addr_inc16 == (Addr_Update)par[1])
     {
@@ -1758,10 +1652,6 @@ static void translate_vmul_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 qy  = tcg_constant_i32((uint32_t)arg[start_index + 2].imm);
     TCGv_i32 op_type  = tcg_constant_i32((uint32_t)par[0]);
     gen_helper_vmul_s3(tcg_env, qz, qx, qy, cpu_SR[SAR], op_type);
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
 
     if (addr_inc16 == (Addr_Update)par[1])
     {
@@ -1818,10 +1708,6 @@ static void translate_cmul_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 qy = tcg_constant_i32((uint32_t)arg[start_index + 2].imm);
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)arg[start_index + 3].imm);
     gen_helper_cmul_s3(tcg_env, qz, qx, qy, cpu_SR[SAR], op_type);
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
     if ((addr_inc16 == (Addr_Update)par[0]) && (ee_load_op == (ee_ldst_type)par[1]))
     {
         // Store 
@@ -1888,10 +1774,6 @@ static void translate_vmulas_accx_s3(DisasContext *dc, const OpcodeArg arg[], co
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
     gen_helper_vmulas_accx_s3(tcg_env, qx, qy, op_type);
     
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    
     if (addr_nop != (Addr_Update)par[1])
     {
         load_qreg_from_memory(dc, arg);
@@ -1911,9 +1793,6 @@ static void translate_vmulas_accx_s3(DisasContext *dc, const OpcodeArg arg[], co
         TCGv_i32 qs1 = tcg_constant_i32((uint32_t)arg[start_index + 3].imm);
 
         gen_helper_vmulas_qup_s3(tcg_env, qs0, qs1);
-        
-        tcg_temp_free_i32(qs0);
-        tcg_temp_free_i32(qs1);
     }
 }
 
@@ -2016,9 +1895,6 @@ static void translate_vmulas_qacc_s3(DisasContext *dc, const OpcodeArg arg[], co
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
     gen_helper_vmulas_qacc_s3(tcg_env, qx, qy, op_type);
     
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
     if (addr_ldbc_inc1 == (Addr_Update)par[1])
     {
         if ((par[0] == vmul_s8) || (par[0] == vmul_u8))
@@ -2048,9 +1924,6 @@ static void translate_vmulas_qacc_s3(DisasContext *dc, const OpcodeArg arg[], co
         TCGv_i32 qs1 = tcg_constant_i32((uint32_t)arg[start_index + 3].imm);
 
         gen_helper_vmulas_qup_s3(tcg_env, qs0, qs1);
-        
-        tcg_temp_free_i32(qs0);
-        tcg_temp_free_i32(qs1);
     }
 }
 
@@ -2110,11 +1983,6 @@ static void translate_vsmulas_qacc_s3(DisasContext *dc, const OpcodeArg arg[], c
     TCGv_i32 op_sel = tcg_constant_i32((uint32_t)arg[start_index + 2].imm);
 
     gen_helper_vsmulas_s3(tcg_env, qx, qy, op_type, op_sel);
-    
-    tcg_temp_free_i32(op_sel);
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
 
     if (addr_inc16 == (Addr_Update)par[1])
     {
@@ -2185,10 +2053,6 @@ static void translate_srcmb_qacc_s3(DisasContext *dc, const OpcodeArg arg[], con
     TCGv_i32 op_sel = tcg_constant_i32((uint32_t)arg[2].imm);
 
     gen_helper_srcmb_qacc_s3(tcg_env, qu, arg[1].in, op_type, op_sel);
-    
-    tcg_temp_free_i32(qu);
-    tcg_temp_free_i32(op_sel);
-    tcg_temp_free_i32(op_type);
 
 }
 
@@ -2224,9 +2088,6 @@ static void translate_vrelu_s3(DisasContext *dc, const OpcodeArg arg[], const ui
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_vrelu_s3(tcg_env, qs, arg[1].in, arg[2].in, op_type);
-    
-    tcg_temp_free_i32(qs);
-    tcg_temp_free_i32(op_type);
 
 }
 
@@ -2268,11 +2129,6 @@ static void translate_vprelu_s3(DisasContext *dc, const OpcodeArg arg[], const u
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_vprelu_s3(tcg_env, qz, qx, qy, arg[3].in, op_type);
-    
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(op_type);
 
 }
 
@@ -2337,11 +2193,6 @@ static void translate_vmax_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_vmax_s3(tcg_env, qz, qx, qy, op_type);
-    
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(op_type);
 
 
     if (addr_inc16 == (Addr_Update)par[1])
@@ -2416,11 +2267,6 @@ static void translate_vmin_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_vmin_s3(tcg_env, qz, qx, qy, op_type);
-    
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(op_type);
 
 
     if (addr_inc16 == (Addr_Update)par[1])
@@ -2568,12 +2414,6 @@ static void translate_vcmp_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 op_sel = tcg_constant_i32((uint32_t)par[1]);
 
     gen_helper_vcmp_s3(tcg_env, qz, qx, qy, op_type, op_sel);
-    
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(op_sel);
 
 }
 
@@ -2623,11 +2463,6 @@ static void translate_bw_logic_s3(DisasContext *dc, const OpcodeArg arg[], const
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_bw_logic_s3(tcg_env, qz, qx, qy, op_type);
-    
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(op_type);
 }
 
 void HELPER(sxci_2q_s3)(CPUXtensaState *env, uint32_t qs0, uint32_t qs1, uint32_t sar, uint32_t op_type)
@@ -2682,11 +2517,6 @@ static void translate_sxci_2q_s3(DisasContext *dc, const OpcodeArg arg[], const 
     gen_helper_sxci_2q_s3(tcg_env, qs0, qs1, sar, op_type);
 
 
-    tcg_temp_free_i32(qs0);
-    tcg_temp_free_i32(qs1);
-    tcg_temp_free_i32(sar);
-    tcg_temp_free_i32(op_type);
-
 }
 
 static void translate_sxcxxp_2q_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -2696,10 +2526,6 @@ static void translate_sxcxxp_2q_s3(DisasContext *dc, const OpcodeArg arg[], cons
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_sxci_2q_s3(tcg_env, qs0, qs1, arg[2].in, op_type);
-
-    tcg_temp_free_i32(qs0);
-    tcg_temp_free_i32(qs1);
-    tcg_temp_free_i32(op_type);
 
     tcg_gen_add_i32(arg[2].out, arg[2].in, arg[3].in);
 }
@@ -2749,12 +2575,6 @@ static void translate_srcq_128_st_s3(DisasContext *dc, const OpcodeArg arg[], co
 
         gen_helper_srcq_64_rd_s3(data, tcg_env, qs0, qs1, low_high);
         tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(qs0);
-        tcg_temp_free_i32(qs1);
-        tcg_temp_free_i32(low_high);
     }
 
     tcg_gen_addi_i32(arg[2].out, arg[2].in, 16);
@@ -2790,10 +2610,6 @@ static void translate_vsx32_s3(DisasContext *dc, const OpcodeArg arg[], const ui
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
     gen_helper_vsx32_s3(tcg_env, qa, qs, cpu_SR[SAR], op_type);
-
-    tcg_temp_free_i32(qa);
-    tcg_temp_free_i32(qs);
-    tcg_temp_free_i32(op_type);
 }
 
 void HELPER(src_q_s3)(CPUXtensaState *env, uint32_t qa, uint32_t qs0, uint32_t qs1, uint32_t op_type)
@@ -2834,11 +2650,6 @@ static void translate_src_q_s3(DisasContext *dc, const OpcodeArg arg[], const ui
         TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[1]);
 
         gen_helper_src_q_s3(tcg_env, qa, qs0, qs1, op_type);
-        
-        tcg_temp_free_i32(qa);
-        tcg_temp_free_i32(qs0);
-        tcg_temp_free_i32(qs1);
-        tcg_temp_free_i32(op_type);
 
     } else 
     {
@@ -2846,9 +2657,6 @@ static void translate_src_q_s3(DisasContext *dc, const OpcodeArg arg[], const ui
         TCGv_i32 qs1 = tcg_constant_i32((uint32_t)arg[4].imm);
 
         gen_helper_vmulas_qup_s3(tcg_env, qs0, qs1);
-        
-        tcg_temp_free_i32(qs0);
-        tcg_temp_free_i32(qs1);
 
         if (addr_ip == (Addr_Update)par[0])
         {
@@ -2933,15 +2741,6 @@ static void translate_r2bf_st_s3(DisasContext *dc, const OpcodeArg arg[], const 
 
     tcg_gen_addi_i32(arg[3].out, arg[3].in, 16);
 
-    tcg_temp_free_i64(data_low);
-    tcg_temp_free_i64(data_high);
-    tcg_temp_free_i32(addr_low);
-    tcg_temp_free_i32(addr_high);
-    tcg_temp_free_i32(qa0);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(sar4);
-
 }
 
 void HELPER(r2bf_s3)(CPUXtensaState *env, uint32_t qa0, uint32_t qa1, uint32_t qx, uint32_t qy, uint32_t sel2)
@@ -3024,12 +2823,6 @@ static void translate_r2bf_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 sel2 = tcg_constant_i32((uint32_t)arg[4].imm);
 
     gen_helper_r2bf_s3(tcg_env, qa0, qa1, qx, qy, sel2);
-
-    tcg_temp_free_i32(qa0);
-    tcg_temp_free_i32(qa1);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(sel2);
 }
 
 void HELPER(fft_cmul_ld_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
@@ -3060,11 +2853,6 @@ static void translate_fft_cmul_ld_s3(DisasContext *dc, const OpcodeArg arg[], co
     TCGv_i32 sel8 = tcg_constant_i32((uint32_t)arg[6].imm);
 
     gen_helper_fft_cmul_ld_s3(tcg_env, qz, qx, qy, sel8, cpu_SR[SAR]);
-
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(sel8);
 
     // Update memory
     load_qreg_from_memory(dc, arg);
@@ -3177,15 +2965,6 @@ static void translate_fft_cmul_st_s3(DisasContext *dc, const OpcodeArg arg[], co
     mop = gen_load_store_alignment(dc, MO_64 | MO_TE, addr_high);
     tcg_gen_qemu_st_i64(data_high, addr_high, dc->cring, mop);
 
-    tcg_temp_free_i64(data_low);
-    tcg_temp_free_i64(data_high);
-    tcg_temp_free_i32(addr_low);
-    tcg_temp_free_i32(addr_high);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(qv);
-    tcg_temp_free_i32(sar4);
-
     tcg_gen_add_i32(arg[3].out, arg[3].in, arg[4].in);
 
 }
@@ -3231,7 +3010,6 @@ static void translate_bitrev_s3(DisasContext *dc, const OpcodeArg arg[], const u
 
     gen_helper_bitrev_s3(tcg_env, qa, arg[1].in);
 
-    tcg_temp_free_i32(qa);
     tcg_gen_addi_i32(arg[1].out, arg[1].in, 8);
 }
 
@@ -3285,13 +3063,6 @@ static void translate_fft_ams_s16_ld_incp(DisasContext *dc, const OpcodeArg arg[
 
     gen_helper_fft_ams_s16(tcg_env, qz, qz1, qx, qy, qm, sel2, cpu_SR[SAR]);
 
-
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qz1);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(qm);
-    tcg_temp_free_i32(sel2);
 
     // Load from memory
     load_qreg_from_memory(dc, arg);
@@ -3431,12 +3202,6 @@ static void translate_fft_ams_s16_st_incp(DisasContext *dc, const OpcodeArg arg[
                                          arg[2].in, qx, qy, qm, cpu_SR[SAR]);
     }
 
-    tcg_temp_free_i32(qv);
-    tcg_temp_free_i32(qz1);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(qm);
-
     TCGv_i32 addr_low;
     TCGv_i32 addr_high;
     MemOp mop;
@@ -3457,16 +3222,12 @@ static void translate_fft_ams_s16_st_incp(DisasContext *dc, const OpcodeArg arg[
     mop = gen_load_store_alignment(dc, MO_64 | MO_TE, addr_high);
     tcg_gen_qemu_st_i64(data_high, addr_high, dc->cring, mop);
 
-    tcg_temp_free_i64(data_low);
-    tcg_temp_free_i64(data_high);
-
     // Load from memory
     TCGv_i32 data_as = tcg_temp_new_i32();
 
     gen_helper_fft_ams_st_s16_at(data_as, tcg_env);
     tcg_gen_mov_i32(arg[2].out, data_as);
 
-    tcg_temp_free_i32(data_as);
     // incp
     tcg_gen_addi_i32(arg[3].out, arg[3].in, 16);
 }
@@ -3508,13 +3269,6 @@ static void translate_fft_ams_s16_ld_incp_uaup(DisasContext *dc, const OpcodeArg
     gen_helper_fft_ams_s16_uqup(tcg_env, qz, qz1, qx, qy, qm, sel2,
                                 cpu_SR[SAR]);
 
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qz1);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(qm);
-    tcg_temp_free_i32(sel2);
-
     // Load q and ua_state from memory
     {
         TCGv_i32 addr_low = tcg_temp_new_i32();
@@ -3538,12 +3292,6 @@ static void translate_fft_ams_s16_ld_incp_uaup(DisasContext *dc, const OpcodeArg
         TCGv_i32 qu = tcg_constant_i32((uint32_t)arg[0].imm);
 
         gen_helper_fft_ams_s16_ld_incp_uaup(tcg_env, qu, data_low, data_high);
-
-        tcg_temp_free_i32(addr_low);
-        tcg_temp_free_i32(addr_high);
-        tcg_temp_free_i64(data_low);
-        tcg_temp_free_i64(data_high);
-        tcg_temp_free_i32(qu);
     }
 
     // incp
@@ -3583,18 +3331,10 @@ static void translate_fft_ams_s16_ld_decp(DisasContext *dc, const OpcodeArg arg[
     gen_helper_fft_ams_s16_decp(tcg_env, qz, qz1, qx, qy, qm, sel2,
                                 cpu_SR[SAR]);
 
-    tcg_temp_free_i32(qz);
-    tcg_temp_free_i32(qz1);
-    tcg_temp_free_i32(qx);
-    tcg_temp_free_i32(qy);
-    tcg_temp_free_i32(qm);
-    tcg_temp_free_i32(sel2);
-
     // Load from memory
     load_qreg_from_memory(dc, arg);
     TCGv_i32 qu = tcg_constant_i32((uint32_t)arg[0].imm);
     gen_helper_fft_ams_s16_exchange_q(tcg_env, qu);
-    tcg_temp_free_i32(qu);
 
     // incp
     tcg_gen_subi_i32(arg[1].out, arg[1].in, 16);    
@@ -3636,14 +3376,11 @@ static void translate_wr_mask_gpio_out_s3(DisasContext *dc, const OpcodeArg arg[
     {    
         TCGv_i32 as = tcg_constant_i32((uint32_t)arg[0].imm);
         gen_helper_wr_mask_gpio_out_s3(data, tcg_env, as, op_type, op_type);
-        tcg_temp_free_i32(as);
     } else 
     {
         gen_helper_wr_mask_gpio_out_s3(data, tcg_env, op_type, op_type, op_type);
         tcg_gen_mov_i32(arg[0].out, data);
     }
-    tcg_temp_free_i32(op_type);
-    tcg_temp_free_i32(data);
 }
 
 void HELPER(ld_accx_s3)(CPUXtensaState *env, uint64_t data)
@@ -3668,9 +3405,6 @@ static void translate_ld_accx_ip_s3(DisasContext *dc, const OpcodeArg arg[], con
     gen_helper_ld_accx_s3(tcg_env, data);
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
-
-    tcg_temp_free_i64(data);
-    tcg_temp_free_i32(addr);
 }
 
 uint32_t HELPER(srs_accx_s3)(CPUXtensaState *env, uint32_t as, uint32_t sel)
@@ -3694,7 +3428,6 @@ static void translate_srs_accx_s3(DisasContext *dc, const OpcodeArg arg[],
     TCGv_i32 sel = tcg_constant_i32((uint32_t)arg[2].imm);
 
     gen_helper_srs_accx_s3(arg[0].out, tcg_env, arg[1].in, sel);
-    tcg_temp_free_i32(sel);
 }
 
 
@@ -3714,10 +3447,6 @@ static void translate_ld_qacc_x_h_32_ip_s3(DisasContext *dc, const OpcodeArg arg
     gen_helper_ld_qacc_x_h_32_ip_s3(tcg_env, data, op_type);
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
-
-    tcg_temp_free_i32(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(op_type);
 }
 
 void HELPER(ld_qacc_x_h_32_ip_s3)(CPUXtensaState *env, uint32_t data, uint32_t op_type)
@@ -3800,10 +3529,6 @@ static void translate_st_qacc_x_h_32_ip_s3(DisasContext *dc, const OpcodeArg arg
     tcg_gen_qemu_st_i32(data, addr, dc->cring, mop);
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
-
-    tcg_temp_free_i32(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(op_type);
 }
 
 static void translate_st_qacc_x_l_128_ip_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -3827,14 +3552,9 @@ static void translate_st_qacc_x_l_128_ip_s3(DisasContext *dc, const OpcodeArg ar
         gen_helper_st_qacc_x_l_128_ip_s3(data, tcg_env, op_type, index);
 
         tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
     }
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
-    tcg_temp_free_i32(op_type);
 }
 
 static void translate_ld_qacc_x_l_128_ip_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -3859,14 +3579,9 @@ static void translate_ld_qacc_x_l_128_ip_s3(DisasContext *dc, const OpcodeArg ar
         TCGv_i32 index = tcg_constant_i32(i);
 
         gen_helper_ld_qacc_x_l_128_ip_s3(tcg_env, op_type, index, data);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(index);
     }
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
-    tcg_temp_free_i32(op_type);
 }
 
 /* EE.ST.ACCX.IP: store ACCX (40-bit, zero-extended to 64-bit) to memory */
@@ -3890,9 +3605,6 @@ static void translate_st_accx_ip_s3(DisasContext *dc, const OpcodeArg arg[], con
     tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
-
-    tcg_temp_free_i64(data);
-    tcg_temp_free_i32(addr);
 }
 
 /* EE.LD.UA_STATE.IP: load 128-bit UA_STATE from memory */
@@ -3918,10 +3630,6 @@ static void translate_ld_ua_state_ip_s3(DisasContext *dc, const OpcodeArg arg[],
 
         TCGv_i32 low_high = tcg_constant_i32(i);
         gen_helper_ld_ua_state_s3(tcg_env, data, low_high);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(low_high);
     }
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
@@ -3950,10 +3658,6 @@ static void translate_st_ua_state_ip_s3(DisasContext *dc, const OpcodeArg arg[],
         gen_helper_st_ua_state_s3(data, tcg_env, low_high);
 
         tcg_gen_qemu_st_i64(data, addr, dc->cring, mop);
-
-        tcg_temp_free_i64(data);
-        tcg_temp_free_i32(addr);
-        tcg_temp_free_i32(low_high);
     }
 
     tcg_gen_addi_i32(arg[0].out, arg[0].in, arg[1].imm);
@@ -3991,14 +3695,6 @@ static void translate_ldxq_32_s3(DisasContext *dc, const OpcodeArg arg[], const 
     TCGv_i32 qu_idx = tcg_constant_i32((uint32_t)arg[0].imm);
     TCGv_i32 sel4_val = tcg_constant_i32(sel4);
     gen_helper_ldxq_32_s3(tcg_env, qu_idx, sel4_val, data);
-
-    tcg_temp_free_i32(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(offset);
-    tcg_temp_free_i32(qs_idx);
-    tcg_temp_free_i32(sel8_val);
-    tcg_temp_free_i32(qu_idx);
-    tcg_temp_free_i32(sel4_val);
 }
 
 /* EE.STXQ.32: indexed store 32-bit from Q register segment */
@@ -4041,14 +3737,6 @@ static void translate_stxq_32_s3(DisasContext *dc, const OpcodeArg arg[], const 
 
     MemOp mop = gen_load_store_alignment(dc, MO_32 | MO_TE, addr);
     tcg_gen_qemu_st_i32(data, addr, dc->cring, mop);
-
-    tcg_temp_free_i32(data);
-    tcg_temp_free_i32(addr);
-    tcg_temp_free_i32(offset);
-    tcg_temp_free_i32(qv_idx);
-    tcg_temp_free_i32(sel4_val);
-    tcg_temp_free_i32(qs_idx);
-    tcg_temp_free_i32(sel8_val);
 }
 
 static const XtensaOpcodeOps tie_ops[] = {
