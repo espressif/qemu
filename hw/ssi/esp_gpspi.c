@@ -78,10 +78,25 @@ static void esp_gpspi_cs_end(ESPGpspiState *s, bool force_release)
     s->cs_active_mask = 0;
 }
 
+static inline bool esp_gpspi_wr_lsb(const ESPGpspiState *s)
+{
+    if (s->c3_layout) {
+        return (s->ctrl & R_GPSPI_CTRL_C3_WR_BIT_ORDER_MASK) != 0;
+    }
+    return (FIELD_EX32(s->ctrl, GPSPI_CTRL, WR_BIT_ORDER) & 1) != 0;
+}
+
+static inline bool esp_gpspi_rd_lsb(const ESPGpspiState *s)
+{
+    if (s->c3_layout) {
+        return (s->ctrl & R_GPSPI_CTRL_C3_RD_BIT_ORDER_MASK) != 0;
+    }
+    return (FIELD_EX32(s->ctrl, GPSPI_CTRL, RD_BIT_ORDER) & 1) != 0;
+}
+
 static inline uint8_t esp_gpspi_tx_byte(const ESPGpspiState *s, uint8_t val)
 {
-    return (FIELD_EX32(s->ctrl, GPSPI_CTRL, WR_BIT_ORDER) & 1)
-        ? revbit8(val) : val;
+    return esp_gpspi_wr_lsb(s) ? revbit8(val) : val;
 }
 
 static uint8_t esp_gpspi_cmd_lines(const ESPGpspiState *s)
@@ -199,10 +214,8 @@ static void esp_gpspi_run_segment(ESPGpspiState *s, ESPGdmaStream *tx_stream,
     const bool has_rx = (s->user & R_GPSPI_USER_USR_MISO_MASK) != 0;
     const bool dma_tx = (s->dma_conf & R_GPSPI_DMA_CONF_DMA_TX_ENA_MASK) != 0;
     const bool dma_rx = (s->dma_conf & R_GPSPI_DMA_CONF_DMA_RX_ENA_MASK) != 0;
-    const bool wr_lsb =
-        (FIELD_EX32(s->ctrl, GPSPI_CTRL, WR_BIT_ORDER) & 1) != 0;
-    const bool rd_lsb =
-        (FIELD_EX32(s->ctrl, GPSPI_CTRL, RD_BIT_ORDER) & 1) != 0;
+    const bool wr_lsb = esp_gpspi_wr_lsb(s);
+    const bool rd_lsb = esp_gpspi_rd_lsb(s);
 
     EspSsiTransfer xfer = {
         .idle_mosi = (s->ctrl & R_GPSPI_CTRL_D_POL_MASK) ? 0xFF : 0x00,
@@ -630,13 +643,20 @@ static void esp_gpspi_write32(ESPGpspiState *s, hwaddr addr, uint32_t val)
         esp_gpspi_update_irq(s);
         break;
     case A_GPSPI_DMA_INT_RAW:
-        /* R/WTC in TRM */
-        s->dma_int_raw &= ~(val & GPSPI_INT_ALL_MASK);
+        if (s->c3_layout) {
+            /* ESP32-C3 has no DMA_INT_SET; software writes DMA_INT_RAW directly. */
+            s->dma_int_raw = val & GPSPI_INT_ALL_MASK;
+        } else {
+            /* R/WTC in TRM */
+            s->dma_int_raw &= ~(val & GPSPI_INT_ALL_MASK);
+        }
         esp_gpspi_update_irq(s);
         break;
     case A_GPSPI_DMA_INT_SET:
-        s->dma_int_raw |= (val & GPSPI_INT_ALL_MASK);
-        esp_gpspi_update_irq(s);
+        if (!s->c3_layout) {
+            s->dma_int_raw |= (val & GPSPI_INT_ALL_MASK);
+            esp_gpspi_update_irq(s);
+        }
         break;
     case A_GPSPI_W0 ... A_GPSPI_W15:
         s->data_buf[(addr - A_GPSPI_W0) / sizeof(uint32_t)] = val;
@@ -765,6 +785,7 @@ static Property esp_gpspi_properties[] = {
     DEFINE_PROP_UINT32("cs-count", ESPGpspiState, cs_count, ESP_GPSPI_MAX_CS),
     DEFINE_PROP_UINT32("gdma-periph", ESPGpspiState, gdma_periph, GDMA_SPI2),
     DEFINE_PROP_BOOL("has-sct", ESPGpspiState, has_sct, true),
+    DEFINE_PROP_BOOL("c3-layout", ESPGpspiState, c3_layout, false),
     DEFINE_PROP_UINT32("date", ESPGpspiState, date_reset, ESP_GPSPI_P4_DATE),
     DEFINE_PROP_LINK("gdma", ESPGpspiState, gdma, TYPE_ESP_GDMA,
                      ESPGdmaState *),

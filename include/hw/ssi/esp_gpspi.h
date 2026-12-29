@@ -26,6 +26,9 @@ OBJECT_DECLARE_TYPE(ESPGpspiState, ESPGpspiClass, ESP_GPSPI)
 #define ESP_GPSPI_IO_SIZE           0x1000
 #define ESP_GPSPI_BUF_WORDS         16
 #define ESP_GPSPI_MAX_CS            6
+#define ESP_GPSPI_C3_DATE           0x02007220U
+#define ESP_GPSPI_S3_DATE           0x02101190U
+#define ESP_GPSPI_C6_DATE           35656448U
 #define ESP_GPSPI_P4_DATE           35680770U
 #define ESP_GPSPI_S31_DATE          37761424U
 
@@ -42,6 +45,7 @@ struct ESPGpspiState {
     uint32_t cs_count;
     uint32_t gdma_periph;
     bool has_sct;
+    bool c3_layout;
     uint32_t date_reset;
     ESPGdmaState *gdma;
 
@@ -108,6 +112,8 @@ REG32(GPSPI_CTRL, 0x008)
     FIELD(GPSPI_CTRL, WP_POL, 21, 1)
     FIELD(GPSPI_CTRL, RD_BIT_ORDER, 23, 2)
     FIELD(GPSPI_CTRL, WR_BIT_ORDER, 25, 2)
+    FIELD(GPSPI_CTRL, C3_RD_BIT_ORDER, 25, 1)
+    FIELD(GPSPI_CTRL, C3_WR_BIT_ORDER, 26, 1)
 
 REG32(GPSPI_CLOCK, 0x00C)
     FIELD(GPSPI_CLOCK, CLKCNT_L, 0, 6)
