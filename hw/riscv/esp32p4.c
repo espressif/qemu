@@ -40,6 +40,7 @@
 #include "hw/misc/esp32p4_hp_sys_clkrst.h"
 #include "hw/misc/esp32p4_hp_system.h"
 #include "hw/misc/esp32p4_lp.h"
+#include "hw/misc/esp_usj.h"
 #include "hw/misc/esp32p4_sha.h"
 #include "hw/dma/esp32p4_axi_gdma.h"
 #include "hw/misc/esp32c6_aes.h"
@@ -105,6 +106,7 @@ struct Esp32P4MachineState {
 
     ESP32P4IntMatrixState intmatrix[ESP32P4_CPU_COUNT];
     ESP32P4UARTState uart[ESP32P4_UART_COUNT];
+    ESPUsjState jtag;
     ESP32P4GPIOState gpio;
     ESP32P4TimgState timg[2];
     ESP32P4SysTimerState systimer;
@@ -661,6 +663,8 @@ static void esp32p4_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(machine), "hp_system",
                             &ms->hp_system, TYPE_ESP32P4_HP_SYSTEM);
     object_initialize_child(OBJECT(machine), "lp", &ms->lp, TYPE_ESP32P4_LP);
+    object_initialize_child(OBJECT(machine), "jtag", &ms->jtag,
+                            TYPE_ESP32P4_JTAG);
     object_initialize_child(OBJECT(machine), "axi_gdma", &ms->axi_gdma, TYPE_ESP32P4_AXI_GDMA);
     object_initialize_child(OBJECT(machine), "sha", &ms->sha, TYPE_ESP32P4_SHA);
     object_initialize_child(OBJECT(machine), "aes", &ms->aes, TYPE_ESP32P4_AES);
@@ -737,6 +741,22 @@ static void esp32p4_machine_init(MachineState *machine)
                                esp32p4_intmatrix_in(ms,
                                    P4_ETS_UART0_INTR_SOURCE + i));
         }
+    }
+
+    /* USB Serial JTAG */
+    {
+        if (serial_hd(ESP32P4_UART_COUNT)) {
+            qdev_prop_set_chr(DEVICE(&ms->jtag), "chardev",
+                              serial_hd(ESP32P4_UART_COUNT));
+        }
+        sysbus_realize(SYS_BUS_DEVICE(&ms->jtag), &error_fatal);
+        MemoryRegion *mr =
+            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->jtag), 0);
+        memory_region_add_subregion_overlap(sys_mem,
+                                            DR_REG_USB_SERIAL_JTAG_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ms->jtag), 0,
+                           esp32p4_intmatrix_in(ms,
+                               P4_ETS_USB_SERIAL_JTAG_INTR_SOURCE));
     }
 
     /* GPIO + IO_MUX */

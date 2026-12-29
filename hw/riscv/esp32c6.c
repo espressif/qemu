@@ -361,10 +361,16 @@ static void esp32c6_machine_init(MachineState *machine)
 
     /* USB Serial JTAG — connect to serial_hd(2) to avoid doubling UART0 */
     {
-        qdev_prop_set_chr(DEVICE(&ms->jtag), "chardev", serial_hd(ESP32C6_UART_COUNT));
+        if (serial_hd(ESP32C6_UART_COUNT)) {
+            qdev_prop_set_chr(DEVICE(&ms->jtag), "chardev",
+                              serial_hd(ESP32C6_UART_COUNT));
+        }
         sysbus_realize(SYS_BUS_DEVICE(&ms->jtag), &error_fatal);
         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->jtag), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_USB_SERIAL_JTAG_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ms->jtag), 0,
+                           qdev_get_gpio_in(intmatrix_dev,
+                               C6_ETS_USB_SERIAL_JTAG_INTR_SOURCE));
     }
 
     /* SPI1 (Flash) */

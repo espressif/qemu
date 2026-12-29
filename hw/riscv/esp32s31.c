@@ -42,6 +42,7 @@
 #include "hw/misc/esp32s31_hp_sys_clkrst.h"
 #include "hw/misc/esp32s31_hp_system.h"
 #include "hw/misc/esp32s31_lp.h"
+#include "hw/misc/esp_usj.h"
 #include "hw/misc/esp32s31_cnnt.h"
 #include "hw/net/esp_emac.h"
 #include "hw/sd/dwc_sdmmc.h"
@@ -99,6 +100,7 @@ struct Esp32S31MachineState {
 
     ESP32S31IntMatrixState intmatrix[ESP32S31_CPU_COUNT];
     ESP32P4UARTState uart[ESP32S31_UART_COUNT];
+    ESPUsjState jtag;
     ESP32S31GPIOState gpio;
     ESP32P4TimgState timg[2];
     ESP32P4SysTimerState systimer;
@@ -720,6 +722,8 @@ static void esp32s31_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(machine), "hp_system",
                             &ms->hp_system, TYPE_ESP32S31_HP_SYSTEM);
     object_initialize_child(OBJECT(machine), "lp", &ms->lp, TYPE_ESP32S31_LP);
+    object_initialize_child(OBJECT(machine), "jtag", &ms->jtag,
+                            TYPE_ESP32S31_JTAG);
     object_initialize_child(OBJECT(machine), "cnnt", &ms->cnnt,
                             TYPE_ESP32S31_CNNT);
     object_initialize_child(OBJECT(machine), "modem_lpcon", &ms->modem_lpcon,
@@ -811,6 +815,22 @@ static void esp32s31_machine_init(MachineState *machine)
                                esp32s31_intmatrix_in(ms,
                                    S31_ETS_UART0_INTR_SOURCE + i));
         }
+    }
+
+    /* USB Serial JTAG */
+    {
+        if (serial_hd(ESP32S31_UART_COUNT)) {
+            qdev_prop_set_chr(DEVICE(&ms->jtag), "chardev",
+                              serial_hd(ESP32S31_UART_COUNT));
+        }
+        sysbus_realize(SYS_BUS_DEVICE(&ms->jtag), &error_fatal);
+        MemoryRegion *mr =
+            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->jtag), 0);
+        memory_region_add_subregion_overlap(sys_mem,
+                                            DR_REG_USB_SERIAL_JTAG_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ms->jtag), 0,
+                           esp32s31_intmatrix_in(ms,
+                               S31_ETS_USB_SERIAL_JTAG_INTR_SOURCE));
     }
 
     /* GPIO + IO_MUX */

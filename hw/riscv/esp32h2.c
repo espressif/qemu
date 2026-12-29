@@ -369,11 +369,16 @@ static void esp32h2_machine_init(MachineState *machine)
     /* USB Serial JTAG — ROM writes to both UART0 and JTAG, so UART0 on
      * serial_hd(0) is sufficient; give JTAG a separate slot to avoid doubling */
     {
-        qdev_prop_set_chr(DEVICE(&ms->jtag), "chardev",
-                          serial_hd(ESP32H2_UART_COUNT));
+        if (serial_hd(ESP32H2_UART_COUNT)) {
+            qdev_prop_set_chr(DEVICE(&ms->jtag), "chardev",
+                              serial_hd(ESP32H2_UART_COUNT));
+        }
         sysbus_realize(SYS_BUS_DEVICE(&ms->jtag), &error_fatal);
         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->jtag), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_USB_SERIAL_JTAG_BASE, mr, 0);
+        sysbus_connect_irq(SYS_BUS_DEVICE(&ms->jtag), 0,
+                           qdev_get_gpio_in(intmatrix_dev,
+                               H2_ETS_USB_SERIAL_JTAG_INTR_SOURCE));
     }
 
     /* SPI1 (Flash) */
