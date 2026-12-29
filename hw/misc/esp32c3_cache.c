@@ -231,6 +231,19 @@ static void esp32c3_cache_realize(DeviceState *dev, Error **errp)
     if (s->xts_aes == NULL) {
         error_report("[CACHE] XTS_AES controller must be set!");
     }
+
+    /* Initialize the data cache area first */
+    s->dcache_base = ESP32C3_DCACHE_BASE;
+    if (!memory_region_init_rom_device(&s->dcache, OBJECT(s),
+                                       &esp32c3_cache_mem_ops, s,
+                                       "cpu0-dcache", ESP32C3_EXTMEM_REGION_SIZE,
+                                       errp)) {
+        return;
+    }
+
+    /* Same goes for the instruction cache */
+    s->icache_base = ESP32C3_ICACHE_BASE;
+    memory_region_init_alias(&s->icache, OBJECT(s), "cpu0-icache", &s->dcache, 0, ESP32C3_EXTMEM_REGION_SIZE);
 }
 
 static void esp32c3_cache_init(Object *obj)
@@ -242,16 +255,6 @@ static void esp32c3_cache_init(Object *obj)
      * for both, this will simplify the machine architecture. */
     memory_region_init_io(&s->iomem, obj, &esp32c3_cache_ops, s,
                           TYPE_ESP32C3_CACHE, TYPE_ESP32C3_CACHE_IO_SIZE + ESP32C3_MMU_SIZE);
-
-    /* Initialize the data cache area first */
-    s->dcache_base = ESP32C3_DCACHE_BASE;
-    memory_region_init_rom_device(&s->dcache, OBJECT(s),
-                                  &esp32c3_cache_mem_ops, s,
-                                  "cpu0-dcache", ESP32C3_EXTMEM_REGION_SIZE, &error_abort);
-
-    /* Same goes for the instruction cache */
-    s->icache_base = ESP32C3_ICACHE_BASE;
-    memory_region_init_alias(&s->icache, OBJECT(s), "cpu0-icache", &s->dcache, 0, ESP32C3_EXTMEM_REGION_SIZE);
 
     sysbus_init_mmio(sbd, &s->iomem);
 }

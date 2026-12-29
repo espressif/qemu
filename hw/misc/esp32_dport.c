@@ -378,14 +378,6 @@ static void esp32_dport_reset_hold(Object *obj, ResetType type)
     qemu_irq_lower(s->appcpu_stall_req);
 }
 
-static void esp32_dport_realize(DeviceState *dev, Error **errp)
-{
-    Esp32DportState *s = ESP32_DPORT(dev);
-    MachineState *ms = MACHINE(qdev_get_machine());
-
-    s->cpu_count = ms->smp.cpus;
-}
-
 static void esp32_cache_init_region(Esp32DportState *ds,
                                     Esp32CacheState *cs,
                                     Esp32CacheRegionState *crs,
@@ -414,6 +406,31 @@ static void esp32_cache_init_region(Esp32DportState *ds,
                           desc, ESP32_CACHE_REGION_SIZE);
 }
 
+static void esp32_dport_realize(DeviceState *dev, Error **errp)
+{
+    Esp32DportState *s = ESP32_DPORT(dev);
+    MachineState *ms = MACHINE(qdev_get_machine());
+
+    s->cpu_count = ms->smp.cpus;
+
+    if (!memory_region_init_ram(&s->psram, OBJECT(dev), "psram",
+                                ESP32_CACHE_REGION_SIZE, errp)) {
+        return;
+    }
+
+    for (int i = 0; i < ESP32_CPU_COUNT; ++i) {
+        Esp32CacheState *cs = &s->cache_state[i];
+        cs->core_id = i;
+        cs->dport = s;
+        esp32_cache_init_region(s, cs, &cs->drom0, ESP32_DCACHE_FLASH, "drom0",
+                                0x3F400000, 0xbaadbaad);
+        esp32_cache_init_region(s, cs, &cs->iram0, ESP32_ICACHE_FLASH, "iram0",
+                                0x40000000, 0x00000000);
+        esp32_cache_init_region(s, cs, &cs->dram1, ESP32_DCACHE_PSRAM, "dram1",
+                                0x3F800000, 0xbaadbaad);
+    }
+}
+
 static void esp32_dport_init(Object *obj)
 {
     Esp32DportState *s = ESP32_DPORT(obj);
@@ -422,20 +439,6 @@ static void esp32_dport_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &esp32_dport_ops, s,
                           TYPE_ESP32_DPORT, ESP32_DPORT_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
-
-    memory_region_init_ram(&s->psram, obj, "psram", ESP32_CACHE_REGION_SIZE, &error_fatal);
-
-    for (int i = 0; i < ESP32_CPU_COUNT; ++i) {
-        Esp32CacheState* cs = &s->cache_state[i];
-        cs->core_id = i;
-        cs->dport = s;
-        esp32_cache_init_region(s, cs, &cs->drom0, ESP32_DCACHE_FLASH, "drom0",
-                                0x3F400000, 0xbaadbaad);
-        esp32_cache_init_region(s, cs, &cs->iram0, ESP32_ICACHE_FLASH, "iram0",
-                                0x40000000, 0x00000000);
-        esp32_cache_init_region(s, cs, &cs->dram1, ESP32_DCACHE_PSRAM, "dram1",
-                                    0x3F800000, 0xbaadbaad);
-    }
 
     qdev_init_gpio_out_named(DEVICE(sbd), &s->appcpu_stall_req, ESP32_DPORT_APPCPU_STALL_GPIO, 1);
     qdev_init_gpio_out_named(DEVICE(sbd), &s->appcpu_reset_req, ESP32_DPORT_APPCPU_RESET_GPIO, 1);
