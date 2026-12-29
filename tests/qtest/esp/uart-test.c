@@ -410,6 +410,50 @@ static void test_uart_rx_overflow(const void *data)
     qtest_quit(qts);
 }
 
+static void test_uart_tx_done(const void *data)
+{
+    const char *machine = data;
+    int sock_fd = -1;
+    g_autofree char *args = g_strdup_printf("-machine %s", machine);
+    QTestState *qts = qtest_init_with_serial(args, &sock_fd);
+    UartInfo u = discover_uart0(qts);
+
+    /* TX_DONE resets to 0 and stays 0 after INT_CLR while TX FIFO is empty */
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     ==, 0);
+    esp_reg_writel(qts, u.base, A_UART_INT_CLR, 0xffffffff);
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     ==, 0);
+
+    /* Transmitting a byte raises TX_DONE and delivers the byte */
+    esp_reg_writel(qts, u.base, A_UART_FIFO, 'Z');
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     !=, 0);
+    uint8_t rx = 0;
+    ssize_t n = recv(sock_fd, &rx, 1, 0);
+    g_assert_cmpint(n, ==, 1);
+    g_assert_cmpuint(rx, ==, 'Z');
+
+    /* Clearing TX_DONE deasserts it and keeps it clear across other writes */
+    esp_reg_writel(qts, u.base, A_UART_INT_CLR, R_UART_INT_CLR_TX_DONE_MASK);
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     ==, 0);
+    esp_reg_writel(qts, u.base, A_UART_INT_ENA, R_UART_INT_ENA_TX_DONE_MASK);
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     ==, 0);
+
+    /* System reset clears a latched TX_DONE */
+    esp_reg_writel(qts, u.base, A_UART_FIFO, 'Y');
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     !=, 0);
+    esp_qtest_system_reset(qts);
+    g_assert_cmpuint(uart_int_raw(qts, u.base) & R_UART_INT_RAW_TX_DONE_MASK,
+                     ==, 0);
+
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
 static void add_uart_tests(const char *mname)
 {
     g_autofree char *thr_path =
@@ -418,6 +462,8 @@ static void add_uart_tests(const char *mname)
         g_strdup_printf("/esp/uart/%s/rx-timeout", mname);
     g_autofree char *ovf_path =
         g_strdup_printf("/esp/uart/%s/rx-overflow", mname);
+    g_autofree char *tx_done_path =
+        g_strdup_printf("/esp/uart/%s/tx-done", mname);
 
     qtest_add_data_func_full(thr_path, g_strdup(mname),
                              test_uart_threshold_reset, g_free);
@@ -425,6 +471,8 @@ static void add_uart_tests(const char *mname)
                              test_uart_rx_timeout, g_free);
     qtest_add_data_func_full(ovf_path, g_strdup(mname),
                              test_uart_rx_overflow, g_free);
+    qtest_add_data_func_full(tx_done_path, g_strdup(mname),
+                             test_uart_tx_done, g_free);
 }
 
 static void register_uart_tests(void)
