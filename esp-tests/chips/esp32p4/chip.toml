@@ -10,7 +10,7 @@ rom_rstboot = "rst:0x1 (POWERON),boot:0x302 (UART0_BOOT)"
 esptool_chip_info = "ESP32-P4 (revision v3.1)"
 idf_preview = false
 psram_qemu_args = []
-psram_sdkconfig = []
+psram_sdkconfig = ["CONFIG_SPIRAM=y"]
 
 [efuse]
 base_reg = 0x2c

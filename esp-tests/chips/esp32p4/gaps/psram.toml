@@ -1,7 +1,0 @@
-[[xfail]]
-test = "test_psram_basic"
-reason = "ESP32-P4 PSRAM MSPI1 hex-PSRAM detection commands are not yet modeled in esp32p4_psram_mem"
-
-[[xfail]]
-test = "test_psram_xip"
-reason = "ESP32-P4 PSRAM MSPI1 hex-PSRAM detection commands are not yet modeled in esp32p4_psram_mem"
