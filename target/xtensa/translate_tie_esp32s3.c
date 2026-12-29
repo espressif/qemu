@@ -278,7 +278,7 @@ void HELPER(ldqa_64_s3)(CPUXtensaState *env, uint32_t data_type, uint64_t data, 
 void HELPER(set_sar_byte_s3)(CPUXtensaState *env, uint32_t sar)
 {
     uint8_t* sar_ptr = cpu_sar_ptr(env);
-    *sar_ptr = sar;
+    *sar_ptr = sar & 0xf;
     return;
 }
 
@@ -480,10 +480,10 @@ void HELPER(wur_s3)(CPUXtensaState *env, uint32_t data, uint32_t wrur_reg)
         tie->gpio_out = data;
         break;
     case wrur_sar_byte:
-        tie->SAR_BYTE = data;
+        tie->SAR_BYTE = data & 0xf;
         break;
     case wrur_fft_bit_width:
-        tie->fft_width = data;
+        tie->fft_width = data & 0xf;
         break;
     case wrur_ua_state_0:
     case wrur_ua_state_1:
@@ -2005,7 +2005,7 @@ void HELPER(vmulas_qacc_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy, uint3
 void HELPER(vmulas_qup_s3)(CPUXtensaState *env, uint32_t qs0, uint32_t qs1)
 {
     CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int shift = tie->SAR_BYTE;
+    int shift = tie->SAR_BYTE & 0xf;
     for (int i=0 ; i< (16-shift) ; i++)
     {
         tie->Q[qs0].u8[i] = tie->Q[qs0].u8[i + shift]; 
@@ -2676,7 +2676,8 @@ static void translate_bw_logic_s3(DisasContext *dc, const OpcodeArg arg[], const
 void HELPER(sxci_2q_s3)(CPUXtensaState *env, uint32_t qs0, uint32_t qs1, uint32_t sar, uint32_t op_type)
 {
     CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int shift = sar + 1;
+    /* Hardware masks the shift operand to 4 bits (1..16 bytes). */
+    int shift = (sar & 0xf) + 1;
     uint8_t temp_arr[32];
     for (int i = 0; i < 16; i++)
     {
@@ -2751,7 +2752,7 @@ uint64_t HELPER(srcq_64_rd_s3)(CPUXtensaState *env, uint32_t qs0, uint32_t qs1, 
     CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
     uint64_t result = tie->Q[qs0].u64[low_high];
 
-    int shift = tie->SAR_BYTE;
+    int shift = tie->SAR_BYTE & 0xf;
     uint8_t temp_arr[32];
     for (int i = 0; i < 16; i++)
     {
@@ -2844,7 +2845,7 @@ static void translate_vsx32_s3(DisasContext *dc, const OpcodeArg arg[], const ui
 void HELPER(src_q_s3)(CPUXtensaState *env, uint32_t qa, uint32_t qs0, uint32_t qs1, uint32_t op_type)
 {
     CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int sar_value = tie->SAR_BYTE;
+    int sar_value = tie->SAR_BYTE & 0xf;
 
     /* Need a temp copy since qa may alias qs0 or qs1 */
     Q_reg tmp;
@@ -3355,14 +3356,14 @@ static void translate_fft_cmul_st_s3(DisasContext *dc, const OpcodeArg arg[], co
 
 }
 
-static uint16_t reverse(uint16_t x, int order)
+static uint16_t reverse(uint16_t x, unsigned int order)
 {
     uint16_t result = 0;
-    for (int i = 0; i < order; i++)
+    for (unsigned int i = 0; i < order; i++)
     {
-        if (x&(1<<i))
+        if (x & (1u << i))
         {
-            result |= 1<<(order - i - 1);
+            result |= 1u << (order - i - 1);
         }
     }
     return result;
@@ -3371,12 +3372,13 @@ static uint16_t reverse(uint16_t x, int order)
 void HELPER(bitrev_s3)(CPUXtensaState *env, uint32_t qa, uint32_t as)
 {
     CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    unsigned int order = tie->fft_width & 0xf;
     for (int i = 0; i < 8; i++)
     {
         tie->Q[qa].u16[i] = as + i;
-        int16_t rev = reverse( as + i, tie->fft_width);
-        if (rev > tie->Q[qa].u16[i]) tie->Q[qa].u16[i] = rev; 
-    }    
+        uint16_t rev = reverse(as + i, order);
+        if (rev > tie->Q[qa].u16[i]) tie->Q[qa].u16[i] = rev;
+    }
 }
 
 static void translate_bitrev_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -3685,7 +3687,7 @@ void HELPER(fft_ams_s16_ld_incp_uaup)(CPUXtensaState *env, uint32_t qu, uint64_t
     memcpy(&inData[0], tie->UA_STATE.u8, 16);
     memcpy(&inData[16], &data_low, 8);
     memcpy(&inData[16 + 8], &data_high, 8);
-    int shift = tie->SAR_BYTE;
+    int shift = tie->SAR_BYTE & 0xf;
     for (int i=0 ; i< 16; i++)
     {
         tie->Q[qu].u8[i] = inData[i + shift];

@@ -114,3 +114,10 @@ def test_esp32s3_tie(chip, run_firmware):
     expected = (TESTS_DIR / "esp32s3_tie_expected.txt").read_text(encoding="utf-8")
     actual = Path(dut.qemu._logfile).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     assert expected in actual
+
+
+@pytest.mark.requires('SOC_SIMD_INSTRUCTION_SUPPORTED == 1 and QEMU_ARCH == "xtensa"')
+def test_esp32s3_tie_bounds(chip, run_firmware):
+    dut = run_firmware("esp32s3_tie_bounds")
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 3
