@@ -15,6 +15,9 @@ def test_boot_smoke(chip, run_firmware):
     dut = run_firmware("boot_smoke")
     dut.expect_exact(f"BOOT_SMOKE target={chip.name}", timeout=60)
     dut.expect_exact("BOOT_SMOKE_PASS", timeout=30)
+    dut.verify_and_shutdown()
+    log = Path(dut.qemu._logfile).read_text(encoding="utf-8", errors="replace")
+    assert "o_code calibration fail" not in log
 
 
 def test_unity_smoke(chip, run_firmware):
