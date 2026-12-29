@@ -27,6 +27,7 @@
 #define DR_REG_IO_MUX_BASE                      0x60009000
 #define DR_REG_HINF_BASE                        0x6000B000
 #define DR_REG_UHCI1_BASE                       0x6000C000
+#define DR_REG_I2C_ANA_MST_BASE                 0x6000E000
 #define DR_REG_I2S_BASE                         0x6000F000
 #define DR_REG_UART1_BASE                       0x60010000
 #define DR_REG_BT_BASE                          0x60011000

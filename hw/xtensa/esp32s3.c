@@ -63,6 +63,7 @@
 #include "hw/gpio/esp32s3_gpio.h"
 #include "hw/misc/esp32s3_xts_aes.h"
 #include "hw/misc/esp32s3_pms.h"
+#include "hw/misc/esp32s3_i2c_ana_mst.h"
 #include "hw/net/can/esp32s3_twai.h"
 
 #include "cpu_esp32s3.h"
@@ -143,6 +144,7 @@ typedef struct Esp32s3SocState {
     ESP32S3HmacState hmac;
     ESP32S3DsState ds;
     ESP32S3PmsState pms;
+    ESP32S3I2cAnaMstState i2c_ana_mst;
 
     ESP32S3XtsAesState xts_aes;
     ESP32S3TimgState timg[2];
@@ -584,16 +586,8 @@ static void esp32s3_soc_realize(DeviceState *dev, Error **errp)
 }
 
 
-/* I2C_MST_ANA_CONF0_REG and its BBPLL_CAL_DONE bit */
-#define ESP32S3_I2C_MST_ANA_CONF0_REG  0x6000E040
-#define ESP32S3_I2C_MST_BBPLL_CAL_DONE BIT(24)
-
 static uint64_t esp32s3_io_read(void *opaque, hwaddr addr, unsigned int size)
 {
-    /* The calibration delay is not modelled, so calibration is always done */
-    if (ESP32S3_IO_START_ADDR + addr == ESP32S3_I2C_MST_ANA_CONF0_REG) {
-        return ESP32S3_I2C_MST_BBPLL_CAL_DONE;
-    }
 #if ESP32S3_IO_WARNING
     warn_report("[ESP32-S3] Unsupported read to $%08lx, size = %i\n", ESP32S3_IO_START_ADDR + addr, size);
 #endif
@@ -766,6 +760,8 @@ static void esp32s3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(ss), "hmac", &ss->hmac, TYPE_ESP32S3_HMAC);
     object_initialize_child(OBJECT(ss), "ds", &ss->ds, TYPE_ESP32S3_DS);
     object_initialize_child(OBJECT(ss), "pms", &ss->pms, TYPE_ESP32S3_PMS);
+    object_initialize_child(OBJECT(ss), "i2c_ana_mst", &ss->i2c_ana_mst,
+                            TYPE_ESP32S3_I2C_ANA_MST);
 
     object_initialize_child(OBJECT(ss), "xts_aes", &ss->xts_aes, TYPE_ESP32S3_XTS_AES);
     object_initialize_child(OBJECT(ss), "timg0", &ss->timg[0], TYPE_ESP32S3_TIMG);
@@ -958,6 +954,13 @@ static void esp32s3_machine_init(MachineState *machine)
         sysbus_realize(SYS_BUS_DEVICE(&ss->pms), &error_fatal);
         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->pms), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_SENSITIVE_BASE, mr, 0);
+    }
+
+    /* I2C Analog Master realization */
+    {
+        sysbus_realize(SYS_BUS_DEVICE(&ss->i2c_ana_mst), &error_fatal);
+        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->i2c_ana_mst), 0);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_I2C_ANA_MST_BASE, mr, 0);
     }
 
     /* HMAC realization */
