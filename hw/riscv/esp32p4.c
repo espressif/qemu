@@ -794,19 +794,23 @@ static void esp32p4_machine_init(MachineState *machine)
                                             mr, 0);
     }
 
-    /* PSRAM MSPI (SPI_MEM_S) — MMU regs + 64 MB cached PSRAM window */
+    /* PSRAM MSPI (SPI_MEM_S / SPI1_MEM_S) — MMU regs + 64 MB PSRAM windows */
     {
         sysbus_realize(SYS_BUS_DEVICE(&ms->psram_mem), &error_fatal);
         MemoryRegion *mr =
             sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->psram_mem), 0);
         memory_region_add_subregion_overlap(sys_mem, DR_REG_PSRAM_MSPI0_BASE,
                                             mr, 0);
+        MemoryRegion *mspi1_mr =
+            sysbus_mmio_get_region(SYS_BUS_DEVICE(&ms->psram_mem), 1);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_PSRAM_MSPI1_BASE,
+                                            mspi1_mr, 0);
         memory_region_add_subregion_overlap(sys_mem, ESP32P4_PSRAM_WINDOW_BASE,
-                                            &ms->psram_mem.psram, 0);
+                                            &ms->psram_mem.window, 0);
         MemoryRegion *psram_nc = g_new(MemoryRegion, 1);
         memory_region_init_alias(psram_nc, OBJECT(machine),
                                  "esp32p4.psram_noncache",
-                                 &ms->psram_mem.psram, 0,
+                                 MEMORY_REGION(&ms->psram_mem.iommu), 0,
                                  ESP32P4_PSRAM_WINDOW_SIZE);
         memory_region_add_subregion_overlap(sys_mem,
                                             ESP32P4_PSRAM_WINDOW_BASE +
