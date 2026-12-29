@@ -11,9 +11,11 @@
 #include "qemu/osdep.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "sysemu/sysemu.h"
+#include "sysemu/cpu-timers.h"
 #include "chardev/char-fe.h"
 #include "hw/registerfields.h"
 #include "hw/sysbus.h"
@@ -24,6 +26,15 @@
 
 /* Nominal 8 MHz RC_FAST clock in 100 kHz units, factory-calibrated. */
 #define ESP32_EFUSE_DEFAULT_CK8M_FREQ 80
+
+/*
+ * Without -icount, virtual time follows wall time, so keep 100 ms to survive
+ * cold-TB compilation before ESP32 rev3 ROM's busy-check reads EFUSE_CMD.
+ * Under -icount, virtual time advances per instruction, so 100 us (matching
+ * esp_efuse.c) avoids millions of cpu_io_recompile cycles in ROM's poll loop.
+ */
+#define ESP32_EFUSE_OP_DELAY_NS         (100 * SCALE_MS)
+#define ESP32_EFUSE_OP_DELAY_ICOUNT_NS  (100 * SCALE_US)
 
 static void esp32_efuse_read_op(Esp32EfuseState *s);
 static void esp32_efuse_program_op(Esp32EfuseState *s);
@@ -230,7 +241,8 @@ static void esp32_efuse_update_irq(Esp32EfuseState *s)
 static void esp32_efuse_op_timer_start(Esp32EfuseState *s)
 {
     uint64_t ns_now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    uint64_t interval_ns = 100000000; /* 10 ms, make this depend on EFUSE_CLK register */
+    uint64_t interval_ns = icount_enabled() ? ESP32_EFUSE_OP_DELAY_ICOUNT_NS
+                                            : ESP32_EFUSE_OP_DELAY_NS;
     timer_mod_anticipate_ns(&s->op_timer, ns_now + interval_ns);
 }
 
