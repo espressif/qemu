@@ -288,11 +288,25 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
     MemoryRegion *rtcfast_d = g_new(MemoryRegion, 1);
 
     for (int i = 0; i < ms->smp.cpus; ++i) {
-        assert(i >= 0 && i <= 9);
+        assert(i >= 0 && i < ESP32_CPU_COUNT);
+        char name[18];
+
+        snprintf(name, sizeof(name), "cpu%d-mem", i);
+        memory_region_init(&s->cpu_specific_mem[i], OBJECT(dev), name, UINT32_MAX);
+
+        CPUState *cs = CPU(&s->cpu[i]);
+        cs->num_ases = 1;
+        cpu_address_space_init(cs, 0, "cpu-memory", &s->cpu_specific_mem[i]);
+
+        MemoryRegion *cpu_view_sysmem = g_new(MemoryRegion, 1);
+        snprintf(name, sizeof(name), "cpu%d-sysmem", i);
+        memory_region_init_alias(cpu_view_sysmem, OBJECT(dev), name, sys_mem, 0, UINT32_MAX);
+        memory_region_add_subregion_overlap(&s->cpu_specific_mem[i], 0, cpu_view_sysmem, 0);
+        cs->memory = &s->cpu_specific_mem[i];
+
         MemoryRegion *drom = g_new(MemoryRegion, 1);
         MemoryRegion *irom = g_new(MemoryRegion, 1);
 
-        char name[18];
         snprintf(name, sizeof(name), "esp32.irom.cpu%d", i);
         memory_region_init_rom(irom, NULL, name,
                             memmap[ESP32_MEMREGION_IROM].size, &error_fatal);
@@ -565,17 +579,14 @@ static void esp32_soc_realize(DeviceState *dev, Error **errp)
 static void esp32_soc_init(Object *obj)
 {
     Esp32SocState *s = ESP32_SOC(obj);
-    MachineState *ms = MACHINE(qdev_get_machine());
     char name[16];
-
-    MemoryRegion *system_memory = get_system_memory();
 
     qbus_init(&s->periph_bus, sizeof(s->periph_bus),
                         TYPE_SYSTEM_BUS, DEVICE(s), "esp32-periph-bus");
     qbus_init(&s->rtc_bus, sizeof(s->rtc_bus),
                         TYPE_SYSTEM_BUS, DEVICE(s), "esp32-rtc-bus");
 
-    for (int i = 0; i < ms->smp.cpus; ++i) {
+    for (int i = 0; i < ESP32_CPU_COUNT; ++i) {
         snprintf(name, sizeof(name), "cpu%d", i);
         object_initialize_child(obj, name, &s->cpu[i], TYPE_ESP32_CPU);
 
@@ -587,19 +598,6 @@ static void esp32_soc_init(Object *obj)
             clock_set_hz(s->cpu_clk, clock_get_hz(s->cpu[0].clock));
         }
         qdev_connect_clock_in(DEVICE(&s->cpu[i]), "clk-in", s->cpu_clk);
-
-        snprintf(name, sizeof(name), "cpu%d-mem", i);
-        memory_region_init(&s->cpu_specific_mem[i], NULL, name, UINT32_MAX);
-
-        CPUState* cs = CPU(&s->cpu[i]);
-        cs->num_ases = 1;
-        cpu_address_space_init(cs, 0, "cpu-memory", &s->cpu_specific_mem[i]);
-
-        MemoryRegion *cpu_view_sysmem = g_new(MemoryRegion, 1);
-        snprintf(name, sizeof(name), "cpu%d-sysmem", i);
-        memory_region_init_alias(cpu_view_sysmem, NULL, name, system_memory, 0, UINT32_MAX);
-        memory_region_add_subregion_overlap(&s->cpu_specific_mem[i], 0, cpu_view_sysmem, 0);
-        cs->memory = &s->cpu_specific_mem[i];
     }
 
     for (int i = 0; i < ESP32_UART_COUNT; ++i) {
@@ -678,6 +676,7 @@ static void esp32_soc_class_init(ObjectClass *klass, void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->realize = esp32_soc_realize;
+    dc->user_creatable = false;
     device_class_set_props(dc, esp32_soc_properties);
 }
 

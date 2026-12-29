@@ -467,10 +467,28 @@ static void esp32s3_soc_realize(DeviceState *dev, Error **errp)
     MemoryRegion *rtcfast = g_new(MemoryRegion, 1);
 
     for (int i = 0; i < ms->smp.cpus; ++i) {
+        assert(i >= 0 && i < ESP32S3_CPU_COUNT);
+        char name[20];
+
+        /* Allocate memory for TIE registers */
+        s->cpu[i].env.ext = qemu_memalign(16, sizeof(CPUXtensaEsp32s3State));
+
+        snprintf(name, sizeof(name), "cpu%d-mem", i);
+        memory_region_init(&s->cpu_specific_mem[i], OBJECT(dev), name, UINT32_MAX);
+
+        CPUState *cs = CPU(&s->cpu[i]);
+        cs->num_ases = 1;
+        cpu_address_space_init(cs, 0, "cpu-memory", &s->cpu_specific_mem[i]);
+
+        MemoryRegion *cpu_view_sysmem = g_new(MemoryRegion, 1);
+        snprintf(name, sizeof(name), "cpu%d-sysmem", i);
+        memory_region_init_alias(cpu_view_sysmem, OBJECT(dev), name, sys_mem, 0, UINT32_MAX);
+        memory_region_add_subregion_overlap(&s->cpu_specific_mem[i], 0, cpu_view_sysmem, 0);
+        cs->memory = &s->cpu_specific_mem[i];
+
         MemoryRegion *drom = g_new(MemoryRegion, 1);
         MemoryRegion *irom = g_new(MemoryRegion, 1);
 
-        char name[20];
         snprintf(name, sizeof(name), "esp32s3.irom.cpu%d", i);
         memory_region_init_rom(irom, NULL, name, memmap[ESP32S3_MEMREGION_IROM].size, &error_fatal);
         memory_region_add_subregion(&s->cpu_specific_mem[i], memmap[ESP32S3_MEMREGION_IROM].base, irom);
@@ -603,9 +621,7 @@ static const MemoryRegionOps esp32s3_io_ops = {
 static void esp32s3_soc_init(Object *obj)
 {
     Esp32s3SocState *s = ESP32S3_SOC(obj);
-    MachineState *ms = MACHINE(qdev_get_machine());
     char name[16];
-    MemoryRegion *system_memory = get_system_memory();
 
 
     qbus_init(&s->periph_bus, sizeof(s->periph_bus),
@@ -613,12 +629,10 @@ static void esp32s3_soc_init(Object *obj)
     qbus_init(&s->rtc_bus, sizeof(s->rtc_bus),
                         TYPE_SYSTEM_BUS, DEVICE(s), "esp32-rtc-bus");
 
-    for (int i = 0; i < ms->smp.cpus; ++i) {
+    for (int i = 0; i < ESP32S3_CPU_COUNT; ++i) {
         snprintf(name, sizeof(name), "cpu%d", i);
 
         object_initialize_child(obj, name, &s->cpu[i], TYPE_ESP32S3_CPU);
-        // Allocate memory for TIE registers
-        s->cpu[i].env.ext = qemu_memalign(16, sizeof(CPUXtensaEsp32s3State));
 
         if (i == 0)
         {
@@ -628,19 +642,6 @@ static void esp32s3_soc_init(Object *obj)
         {
             s->cpu[i].env.sregs[PRID] = 0xabab;
         }
-
-        snprintf(name, sizeof(name), "cpu%d-mem", i);
-        memory_region_init(&s->cpu_specific_mem[i], NULL, name, UINT32_MAX);
-
-        CPUState* cs = CPU(&s->cpu[i]);
-        cs->num_ases = 1;
-        cpu_address_space_init(cs, 0, "cpu-memory", &s->cpu_specific_mem[i]);
-
-        MemoryRegion *cpu_view_sysmem = g_new(MemoryRegion, 1);
-        snprintf(name, sizeof(name), "cpu%d-sysmem", i);
-        memory_region_init_alias(cpu_view_sysmem, NULL, name, system_memory, 0, UINT32_MAX);
-        memory_region_add_subregion_overlap(&s->cpu_specific_mem[i], 0, cpu_view_sysmem, 0);
-        cs->memory = &s->cpu_specific_mem[i];
     }
 
     for (int i = 0; i < ESP32S3_UART_COUNT; ++i) {
@@ -651,9 +652,6 @@ static void esp32s3_soc_init(Object *obj)
     object_property_add_alias(obj, "serial0", OBJECT(&s->uart[0]), "chardev");
     object_property_add_alias(obj, "serial1", OBJECT(&s->uart[1]), "chardev");
     object_property_add_alias(obj, "serial2", OBJECT(&s->uart[2]), "chardev");
-    qdev_prop_set_chr(DEVICE(&s->uart[0]), "chardev", serial_hd(0));
-    qdev_prop_set_chr(DEVICE(&s->uart[1]), "chardev", serial_hd(1));
-    qdev_prop_set_chr(DEVICE(&s->uart[2]), "chardev", serial_hd(2));
 
     object_initialize_child(obj, "intmatrix", &s->intmatrix, TYPE_ESP32S3_INTMATRIX);
 
@@ -678,6 +676,7 @@ static void esp32s3_soc_class_init(ObjectClass *klass, void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->realize = esp32s3_soc_realize;
+    dc->user_creatable = false;
     device_class_set_props(dc, esp32s3_soc_properties);
 }
 
@@ -745,9 +744,9 @@ static void esp32s3_machine_init(MachineState *machine)
                           NULL, "esp32s3.iomem", 0xd1000);
     memory_region_add_subregion(sys_mem, ESP32S3_IO_START_ADDR, &ss->iomem);
 
-    // qdev_prop_set_chr(DEVICE(ss), "serial0", serial_hd(0));
-    // qdev_prop_set_chr(DEVICE(ss), "serial1", serial_hd(1));
-    // qdev_prop_set_chr(DEVICE(ss), "serial2", serial_hd(2));
+    qdev_prop_set_chr(DEVICE(ss), "serial0", serial_hd(0));
+    qdev_prop_set_chr(DEVICE(ss), "serial1", serial_hd(1));
+    qdev_prop_set_chr(DEVICE(ss), "serial2", serial_hd(2));
 
     qdev_realize(DEVICE(ss), NULL, &error_fatal);
 
