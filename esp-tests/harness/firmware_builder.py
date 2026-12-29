@@ -5,15 +5,69 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import subprocess
 import sys
+import typing as t
 from pathlib import Path
 
+import yaml
 from filelock import FileLock
 
 from .chips import ChipConfig
 
 FIRMWARE_PROJECT_DIR = Path(__file__).resolve().parent.parent / "firmware"
+CUSTOM_FIRMWARE_DIR = FIRMWARE_PROJECT_DIR / "custom"
+
+_FRONTMATTER_MARKER = "idf-build-file:"
+_BLOCK_COMMENT_RE = re.compile(r"/\*(.+?)\*/", re.DOTALL)
+
+
+def _is_bool_or_number(value: str) -> bool:
+    if value in ("y", "n", ""):
+        return True
+    try:
+        int(value, 0)
+        return True
+    except ValueError:
+        return False
+
+
+def _cmake_quote(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _write_if_changed(path: Path, content: str) -> bool:
+    if path.exists() and path.read_text(encoding="utf-8") == content:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return True
+
+
+def parse_build_file_frontmatter(source_file: Path) -> dict[str, t.Any]:
+    """Parse idf-build-file YAML frontmatter from a standalone C/C++ source file."""
+    content = source_file.read_text(encoding="utf-8")
+    for match in _BLOCK_COMMENT_RE.finditer(content):
+        body = match.group(1)
+        if _FRONTMATTER_MARKER not in body:
+            continue
+        yaml_lines: list[str] = []
+        found = False
+        for line in body.splitlines():
+            if not found:
+                if line.strip().startswith(_FRONTMATTER_MARKER):
+                    yaml_lines.append(line)
+                    found = True
+            else:
+                yaml_lines.append(line)
+        if not yaml_lines:
+            continue
+        parsed = yaml.safe_load("\n".join(yaml_lines))
+        if isinstance(parsed, dict) and "idf-build-file" in parsed:
+            return parsed["idf-build-file"] or {}
+    return {}
 
 
 def _esptool_pad_flag() -> str:
@@ -47,6 +101,24 @@ class FirmwareBuild:
             )
         return path
 
+    def flasher_args(self) -> dict[str, t.Any]:
+        with (self.build_dir / "flasher_args.json").open("r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def flash_files(self, app_name: str | None = None) -> dict[int, Path]:
+        """Return {flash_offset: absolute_bin_path}, optionally substituting app_name."""
+        args = self.flasher_args()
+        files: dict[int, Path] = {}
+        for offset_str, rel_or_abs in args["flash_files"].items():
+            p = Path(rel_or_abs)
+            if not p.is_absolute():
+                p = self.build_dir / p
+            files[int(offset_str, 0)] = p
+        if app_name is not None:
+            app_offset = int(args["app"]["offset"], 0)
+            files[app_offset] = self.app_bin(app_name)
+        return dict(sorted(files.items()))
+
     def make_flash_image(
         self,
         app_name: str,
@@ -60,6 +132,104 @@ class FirmwareBuild:
             out_path=out_path,
             flash_size=flash_size,
         )
+
+
+def build_custom_firmware(
+    chip: ChipConfig,
+    source_file: Path,
+    build_root: Path,
+    *,
+    extra_config: t.Sequence[str] = (),
+    variant: str = "",
+) -> FirmwareBuild:
+    """Build a standalone idf-build-file C source with custom sdkconfig under build_root."""
+    source_file = source_file.resolve()
+    frontmatter = parse_build_file_frontmatter(source_file)
+    stem = source_file.stem
+    suffix = f"-{variant}" if variant else ""
+    container_dir = build_root / f"custom-{stem}{suffix}-{chip.name}"
+    build_dir = container_dir / "build"
+    main_dir = container_dir / "main"
+    container_dir.parent.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(container_dir.parent / f".custom-{stem}{suffix}-{chip.name}.lock"))
+
+    with lock:
+        top_cmake = (
+            "cmake_minimum_required(VERSION 3.22)\n\n"
+            "include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)\n"
+            f"project({stem} C CXX ASM)\n"
+            "idf_project_default()\n"
+        )
+        _write_if_changed(container_dir / "CMakeLists.txt", top_cmake)
+        _write_if_changed(main_dir / source_file.name, source_file.read_text(encoding="utf-8"))
+
+        deps = [d for d in frontmatter.get("dependencies", ()) if isinstance(d, str) and "/" not in d]
+        requires_clause = f"\n                    PRIV_REQUIRES {' '.join(deps)}" if deps else ""
+        main_cmake = (
+            f'idf_component_register(SRCS "{source_file.name}"\n'
+            f'                    INCLUDE_DIRS "."{requires_clause})\n'
+        )
+        compile_options = frontmatter.get("compile_options", ())
+        if compile_options:
+            quoted = " ".join(_cmake_quote(str(opt)) for opt in compile_options)
+            main_cmake += f"target_compile_options(${{COMPONENT_LIB}} PRIVATE {quoted})\n"
+        _write_if_changed(main_dir / "CMakeLists.txt", main_cmake)
+
+        raw_cfg = list(frontmatter.get("config", ())) + list(extra_config)
+        processed_cfg: list[str] = []
+        for item in raw_cfg:
+            line = str(item)
+            if "=" in line:
+                key, value = line.split("=", 1)
+                if not (value.startswith('"') and value.endswith('"')) and not _is_bool_or_number(value):
+                    line = f'{key}="{value}"'
+            processed_cfg.append(line)
+        sdkconfig_defaults = "\n".join(processed_cfg) + ("\n" if processed_cfg else "")
+        sdkconfig_path = build_dir / "sdkconfig"
+        if _write_if_changed(container_dir / "sdkconfig.defaults", sdkconfig_defaults):
+            if sdkconfig_path.exists():
+                sdkconfig_path.unlink()
+
+        cmd = [
+            *_idf_py_cmd(chip),
+            "-C",
+            str(container_dir),
+            "-B",
+            str(build_dir),
+            f"-DSDKCONFIG={sdkconfig_path}",
+            f"-DIDF_TARGET={chip.name}",
+            "build",
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"Custom firmware build failed for {chip.name} ({source_file.name}, rc={result.returncode}):\n"
+                f"CMD: {' '.join(cmd)}\n"
+                f"STDOUT:\n{result.stdout[-4000:]}\n"
+                f"STDERR:\n{result.stderr[-4000:]}"
+            )
+
+    return FirmwareBuild(chip=chip, build_dir=build_dir)
+
+
+def merge_raw_binaries(
+    out_path: Path,
+    size_bytes: int,
+    segments: t.Sequence[tuple[int, Path]],
+) -> Path:
+    """Create a 0xFF-filled raw flash image and place binary segments at given offsets."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("wb") as out_f:
+        out_f.write(b"\xff" * size_bytes)
+        for offset, seg_path in segments:
+            data = seg_path.read_bytes()
+            if offset + len(data) > size_bytes:
+                raise ValueError(
+                    f"Segment {seg_path} at 0x{offset:x} ({len(data)} bytes) exceeds image size {size_bytes}"
+                )
+            out_f.seek(offset, os.SEEK_SET)
+            out_f.write(data)
+    return out_path
 
 
 def build_firmware_project(

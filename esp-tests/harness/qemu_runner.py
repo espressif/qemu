@@ -47,10 +47,24 @@ DEFAULT_ALLOWED_STDERR_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 
-def _alloc_tcp_port() -> int:
+def alloc_tcp_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def wait_for_tcp_port(port: int, *, host: str = "127.0.0.1", timeout: float = 15.0) -> None:
+    """Wait until a local TCP server port accepts connections."""
+    deadline = time.monotonic() + timeout
+    last_err: OSError | None = None
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return
+        except OSError as exc:
+            last_err = exc
+            time.sleep(0.05)
+    raise TimeoutError(f"Timed out waiting for {host}:{port} ({last_err})")
 
 
 def resolve_qemu_binary(chip: ChipConfig, qemu_bin_dir: Path | None = None) -> str:
@@ -90,7 +104,7 @@ class StrictQemu(Qemu):
         self.image_path = str(image_path) if image_path else None
         self.efuse_path = str(efuse_path) if efuse_path else None
         self.qmp_addr = "127.0.0.1"
-        self.qmp_port = _alloc_tcp_port()
+        self.qmp_port = alloc_tcp_port()
         self._shutdown_done = False
 
         cmd: list[str] = [

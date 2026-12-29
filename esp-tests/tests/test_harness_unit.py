@@ -21,7 +21,12 @@ from pytest_embedded_idf.unity_tester import UnittestMenuCase
 
 from harness.capabilities import eval_requires, filter_targets
 from harness.chips import ChipConfig, GapEntry, load_chips
-from harness.firmware_builder import merge_app_flash_image
+from harness.firmware_builder import (
+    merge_app_flash_image,
+    merge_raw_binaries,
+    parse_build_file_frontmatter,
+)
+from harness.local_server import HELLO_BODY, LARGE_BODY, LocalHttpServer
 from harness.plugin import select_targets, validate_requires_expression
 from harness.qemu_runner import StrictQemu, StrictQemuDut
 
@@ -507,3 +512,73 @@ def test_merge_app_flash_image_strips_conflicting_flash_size_args(tmp_path: Path
     assert cmd[cmd.index("--flash-size") + 1] == "4MB"
     assert str(app_bin) in cmd
     assert "default_app.bin" not in " ".join(cmd)
+
+
+def test_parse_build_file_frontmatter_and_merge_raw_binaries(tmp_path: Path):
+    src = tmp_path / "sample.c"
+    src.write_text(
+        """/*
+idf-build-file:
+  config:
+    - CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+    - CONFIG_PARTITION_TABLE_OFFSET=0xD000
+  dependencies:
+    - unity
+    - spi_flash
+  compile_options:
+    - -Wall
+*/
+void app_main(void) {}
+""",
+        encoding="utf-8",
+    )
+    fm = parse_build_file_frontmatter(src)
+    assert fm["config"] == [
+        "CONFIG_ESPTOOLPY_FLASHMODE_QIO=y",
+        "CONFIG_PARTITION_TABLE_OFFSET=0xD000",
+    ]
+    assert fm["dependencies"] == ["unity", "spi_flash"]
+    assert fm["compile_options"] == ["-Wall"]
+
+    seg1 = tmp_path / "seg1.bin"
+    seg2 = tmp_path / "seg2.bin"
+    seg1.write_bytes(b"ABCD")
+    seg2.write_bytes(b"WXYZ")
+    img = merge_raw_binaries(tmp_path / "img.bin", 64, [(0x0, seg1), (0x20, seg2)])
+    data = img.read_bytes()
+    assert len(data) == 64
+    assert data[0:4] == b"ABCD"
+    assert data[4:0x20] == b"\xff" * 0x1C
+    assert data[0x20:0x24] == b"WXYZ"
+
+
+def test_local_http_and_https_servers(tmp_path: Path):
+    import ssl
+    import urllib.request
+
+    with LocalHttpServer(use_tls=False) as srv:
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/hello", timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == HELLO_BODY
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/large", timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == LARGE_BODY
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{srv.port}/echo",
+            data=b"ping-12345",
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == b"ping-12345"
+
+    with LocalHttpServer(use_tls=True) as tls_srv:
+        assert tls_srv.cert_pem is not None
+        ca_path = tmp_path / "ca.pem"
+        ca_path.write_bytes(tls_srv.cert_pem)
+        ctx = ssl.create_default_context(cafile=str(ca_path))
+        with urllib.request.urlopen(
+            f"https://127.0.0.1:{tls_srv.port}/hello", context=ctx, timeout=5
+        ) as resp:
+            assert resp.status == 200
+            assert resp.read() == HELLO_BODY

@@ -11,7 +11,12 @@ import pytest
 from pytest_embedded.utils import Meta
 
 from harness.chips import ChipConfig, load_chips
-from harness.firmware_builder import FirmwareBuild, build_firmware_project
+from harness.firmware_builder import (
+    CUSTOM_FIRMWARE_DIR,
+    FirmwareBuild,
+    build_custom_firmware,
+    build_firmware_project,
+)
 from harness.qemu_runner import StrictQemuDut, launch_strict_qemu_dut
 
 pytest_plugins = ["harness.plugin"]
@@ -129,6 +134,78 @@ def qemu_launcher(
 
     for dut in launched:
         dut.close()
+
+
+@pytest.fixture(scope="session")
+def _custom_firmware_build_cache(request: pytest.FixtureRequest) -> dict[tuple[str, str, str], FirmwareBuild]:
+    return {}
+
+
+@pytest.fixture
+def build_custom_firmware_app(
+    chip: ChipConfig,
+    request: pytest.FixtureRequest,
+    _custom_firmware_build_cache: dict[tuple[str, str, str], FirmwareBuild],
+) -> t.Callable[..., FirmwareBuild]:
+    """Build and cache a standalone custom-config firmware app for the current chip."""
+    from harness.plugin import resolve_build_root
+
+    def _build(
+        source_name: str | Path,
+        *,
+        extra_config: t.Sequence[str] = (),
+        variant: str = "",
+    ) -> FirmwareBuild:
+        src = Path(source_name)
+        if not src.is_absolute():
+            src = CUSTOM_FIRMWARE_DIR / src
+        key = (chip.name, str(src.resolve()), variant or ",".join(extra_config))
+        if key not in _custom_firmware_build_cache:
+            build_root = resolve_build_root(request.config)
+            _custom_firmware_build_cache[key] = build_custom_firmware(
+                chip,
+                src,
+                build_root,
+                extra_config=extra_config,
+                variant=variant,
+            )
+        return _custom_firmware_build_cache[key]
+
+    return _build
+
+
+@pytest.fixture
+def run_custom_firmware(
+    chip: ChipConfig,
+    build_custom_firmware_app: t.Callable[..., FirmwareBuild],
+    qemu_launcher: t.Callable[..., StrictQemuDut],
+    tmp_path: Path,
+) -> t.Callable[..., StrictQemuDut]:
+    """Build a standalone custom-config app, merge its flash image, and boot StrictQemu."""
+
+    def _run(
+        source_name: str | Path,
+        *,
+        extra_config: t.Sequence[str] = (),
+        variant: str = "",
+        flash_size: str | None = None,
+        use_default_efuse: bool = True,
+        extra_args: t.Sequence[str] = (),
+        **kwargs: t.Any,
+    ) -> StrictQemuDut:
+        fw = build_custom_firmware_app(source_name, extra_config=extra_config, variant=variant)
+        stem = Path(source_name).stem
+        flash_img = tmp_path / f"{chip.name}_{stem}_flash.bin"
+        fw.make_flash_image(stem, flash_img, flash_size=flash_size)
+        return qemu_launcher(
+            chip,
+            image_path=flash_img,
+            use_default_efuse=use_default_efuse,
+            extra_args=extra_args,
+            **kwargs,
+        )
+
+    return _run
 
 
 @pytest.fixture
