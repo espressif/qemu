@@ -260,11 +260,45 @@ static const GraphicHwOps fb_ops = {
 
 static void esp_rgb_realize(DeviceState *dev, Error **errp)
 {
-    ESPRgbState* s = ESP_RGB(dev);
+    ESPRgbState *s = ESP_RGB(dev);
 
-    assert(s->intram != NULL);
+    if (!s->intram) {
+        error_setg(errp, "ESP RGB display requires internal RAM region");
+        return;
+    }
+
+    /* Create a memory region that can be used as a framebuffer by the guest */
+    if (!memory_region_init_ram(&s->vram, OBJECT(s), "esp-rgb-vram",
+                                ESP_RGB_MAX_VRAM_SIZE, errp)) {
+        return;
+    }
+
+    /* Create an AddressSpace out of the MemoryRegion to be able to perform DMA */
+    address_space_init(&s->vram_as, &s->vram, "esp.rgb.vram_as");
+
     /* Create an address space for internal RAM so that we can read data from it on GUI update */
     address_space_init(&s->intram_as, s->intram, "esp.rgb.intram_as");
+
+    if (s->con == NULL) {
+        s->con = graphic_console_init(dev, 0, &fb_ops, s);
+        /* Resize and use current color bpp */
+        update_rgb_surface(s);
+        void *data = surface_data(qemu_console_surface(s->con));
+        /* Initialize the window to black */
+        memset(data, 0, (s->width * s->height * s->bpp) / 8);
+    }
+}
+
+static void esp_rgb_unrealize(DeviceState *dev)
+{
+    ESPRgbState *s = ESP_RGB(dev);
+
+    if (s->con) {
+        graphic_console_close(s->con);
+        s->con = NULL;
+    }
+    address_space_destroy(&s->intram_as);
+    address_space_destroy(&s->vram_as);
 }
 
 
@@ -277,7 +311,7 @@ static const MemoryRegionOps esp_rgb_ops = {
 
 static void esp_rgb_init(Object *obj)
 {
-    ESPRgbState* s = ESP_RGB(obj);
+    ESPRgbState *s = ESP_RGB(obj);
     SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
 
     memory_region_init_io(&s->iomem, obj, &esp_rgb_ops, s,
@@ -289,21 +323,6 @@ static void esp_rgb_init(Object *obj)
     s->height = ESP_RGB_MAX_HEIGHT;
     s->update_area = false;
     s->bpp = DEFAULT_BPP;
-
-    if (s->con == NULL) {
-        s->con = graphic_console_init(DEVICE(s), 0, &fb_ops, s);
-        /* Resize and use corrent color bpp*/
-        update_rgb_surface(s);
-        void * data = surface_data(qemu_console_surface(s->con));
-        /* Initialize the window to black */
-        memset(data, 0, (s->width * s->height * s->bpp) / 8);
-    }
-
-    /* Create a memory region that can be used as a framebuffer by the guest */
-    memory_region_init_ram(&s->vram, OBJECT(s), "esp-rgb-vram", ESP_RGB_MAX_VRAM_SIZE, &error_abort);
-
-    /* Create an AddressSpace out of the MemoryRegion to be able to perform DMA */
-    address_space_init(&s->vram_as, &s->vram, "esp.rgb.vram_as");
 }
 
 
@@ -329,6 +348,7 @@ static void esp_rgb_class_init(ObjectClass *klass, void *data)
 
     rc->phases.hold = esp_rgb_reset_hold;
     dc->realize = esp_rgb_realize;
+    dc->unrealize = esp_rgb_unrealize;
 }
 
 static const TypeInfo esp_rgb_info = {
