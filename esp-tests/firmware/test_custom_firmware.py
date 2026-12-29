@@ -256,3 +256,25 @@ def test_ota_switch(chip, build_custom_firmware_app, qemu_launcher, tmp_path: Pa
     dut.expect_exact("OTA_SWITCH_REBOOTING", timeout=30)
     dut.expect_unity_test_output(timeout=30)
     assert len(dut.testsuite.testcases) == 1
+
+
+@pytest.mark.requires("SOC_USB_SERIAL_JTAG_SUPPORTED == 1")
+def test_usj_primary_console(chip, run_custom_firmware):
+    dut = run_custom_firmware(
+        "usj_primary_console.c",
+        serial_mode="null",
+        extra_args=(
+            "-chardev",
+            "stdio,id=usj",
+            "-global",
+            "driver=misc.esp.usb_serial_jtag,property=chardev,value=usj",
+        ),
+    )
+    dut.expect_exact("USJ_PRIMARY_RX_READY", timeout=60)
+    dut.write("PING_USJ")
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 2
+    dut.verify_and_shutdown()
+    log = Path(dut.qemu._logfile).read_text(encoding="utf-8", errors="replace")
+    assert f"USJ_PRIMARY_TX_OK target={chip.name}" in log
+    assert "USJ_BURST_TX:" + "X" * 80 in log
