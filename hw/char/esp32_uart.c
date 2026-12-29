@@ -36,7 +36,7 @@ void esp32_uart_update_irq(ESP32UARTState *s)
 
     uint32_t tx_empty_raw = (fifo8_num_used(&s->tx_fifo) <= s->tx_empty_threshold);
     uint32_t rx_full_raw = (s->rx_cnt >= s->rx_full_threshold);
-    uint32_t tx_done_raw = (fifo8_num_used(&s->tx_fifo) == 0);
+    uint32_t tx_done_raw = s->tx_done ? 1 : 0;
     uint32_t rxfifo_tout_raw = (s->rxfifo_tout) ? 1 : 0;
     uint32_t rxfifo_ovf_raw = (s->rxfifo_ovf) ? 1 : 0;
 
@@ -197,6 +197,9 @@ static void uart_write(void *opaque, hwaddr addr,
         if (value & R_UART_INT_CLR_RXFIFO_OVF_MASK) {
             s->rxfifo_ovf = false;
         }
+        if (value & R_UART_INT_CLR_TX_DONE_MASK) {
+            s->tx_done = false;
+        }
         break;
 
     case A_UART_INT_ENA:
@@ -278,20 +281,30 @@ static gboolean uart_transmit(void *do_not_use, GIOCondition cond, void *opaque)
 
     /* drain the fifo instantly, if the char device backend is not connected */
     if (!qemu_chr_fe_backend_open(&s->chr)) {
-        fifo8_reset(&s->tx_fifo);
+        if (!fifo8_is_empty(&s->tx_fifo)) {
+            fifo8_reset(&s->tx_fifo);
+            s->tx_done = true;
+        }
+        esp32_uart_update_irq(s);
         return FALSE;
     }
 
+    bool transmitted = false;
     while (fifo8_num_used(&s->tx_fifo) > 0) {
         uint8_t b = fifo8_peek(&s->tx_fifo);
         int r = qemu_chr_fe_write(&s->chr, &b, 1);
         if (r == 1) {
             fifo8_pop(&s->tx_fifo);
+            transmitted = true;
         } else {
             s->tx_watch_handle = qemu_chr_fe_add_watch(&s->chr, G_IO_OUT | G_IO_HUP,
                                                        uart_transmit, s);
             break;
         }
+    }
+
+    if (transmitted && fifo8_is_empty(&s->tx_fifo)) {
+        s->tx_done = true;
     }
 
     esp32_uart_update_irq(s);
@@ -395,6 +408,7 @@ static void esp32_uart_reset_hold(Object *obj, ResetType type)
     s->reg[R_UART_INT_RAW] = FIELD_DP32(0, UART_INT_RAW, TXFIFO_EMPTY, 1);
     s->rxfifo_ovf = false;
     s->rxfifo_tout = false;
+    s->tx_done = false;
     s->reg[R_UART_INT_ENA] = 0;
     s->reg[R_UART_AUTOBAUD] = 0;
     /* Default baud rate divider after reset */
