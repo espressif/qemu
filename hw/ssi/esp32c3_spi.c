@@ -108,6 +108,9 @@ static uint64_t esp32c3_spi_read(void *opaque, hwaddr addr, unsigned int size)
         case A_SPI_MEM_RD_STATUS:
             r = s->mem_rd_st;
             break;
+        case A_SPI_MEM_MISC:
+            r = s->mem_misc;
+            break;
         case A_SPI_MEM_CACHE_FCTRL:
             r = s->mem_cache_fctrl;
             break;
@@ -148,11 +151,11 @@ static void esp32c3_spi_txrx_buffer(ESP32C3SpiState *s,
     int bytes = MAX(tx_bytes, rx_bytes);
     for (int i = 0; i < bytes; ++i) {
         uint8_t byte = 0;
-        if (byte < tx_bytes) {
+        if (i < tx_bytes) {
             memcpy(&byte, tx + i, 1);
         }
         uint32_t res = ssi_transfer(s->spi, byte);
-        if (byte < rx_bytes) {
+        if (i < rx_bytes) {
             memcpy(rx + i, &res, 1);
         }
     }
@@ -162,6 +165,15 @@ static void esp32c3_spi_dummy_cycles(ESP32C3SpiState *s, uint32_t dummy_bytes) {
     for (int i = 0; i < dummy_bytes; i++) {
         ssi_transfer(s->spi, 0);
     }
+}
+
+static void esp32c3_spi_cs_set(ESP32C3SpiState *s, int value)
+{
+    int cs0_dis = FIELD_EX32(s->mem_misc, SPI_MEM_MISC, CS0_DIS);
+    int cs1_dis = FIELD_EX32(s->mem_misc, SPI_MEM_MISC, CS1_DIS);
+
+    qemu_set_irq(s->cs_gpio[0], cs0_dis ? 1 : (value ? 1 : 0));
+    qemu_set_irq(s->cs_gpio[1], cs1_dis ? 1 : (value ? 1 : 0));
 }
 
 static void esp32c3_spi_perform_transaction(ESP32C3SpiState *s, ESP32C3SpiTransaction *t)
@@ -175,13 +187,13 @@ static void esp32c3_spi_perform_transaction(ESP32C3SpiState *s, ESP32C3SpiTransa
             xts_aes_class->read_ciphertext(s->xts_aes, t->data, &(t->tx_bytes), &(t->addr), &(t->addr_bytes));
         }
     }
-    qemu_set_irq(s->cs_gpio[0], 0);
+    esp32c3_spi_cs_set(s, 0);
     esp32c3_spi_txrx_buffer(s, &t->cmd, t->cmd_bytes, NULL, 0);
     esp32c3_spi_txrx_buffer(s, &t->addr, t->addr_bytes, NULL, 0);
     esp32c3_spi_txrx_buffer(s, &t->mode, t->mode_bytes, NULL, 0);
     esp32c3_spi_dummy_cycles(s, t->dummy_bytes);
     esp32c3_spi_txrx_buffer(s, t->data, t->tx_bytes, t->data, t->rx_bytes);
-    qemu_set_irq(s->cs_gpio[0], 1);
+    esp32c3_spi_cs_set(s, 1);
 }
 
 
@@ -441,6 +453,9 @@ static void esp32c3_spi_write(void *opaque, hwaddr addr,
         case A_SPI_MEM_RD_STATUS:
             s->mem_rd_st = wvalue;
             break;
+        case A_SPI_MEM_MISC:
+            s->mem_misc = wvalue;
+            break;
         case A_SPI_MEM_CACHE_FCTRL:
             s->mem_cache_fctrl = wvalue;
             break;
@@ -493,9 +508,13 @@ static void esp32c3_spi_reset_hold(Object *obj, ResetType type)
     s->mem_miso_len = 0;
     s->mem_mosi_len = 0;
     s->mem_rd_st = 0;
+    s->mem_misc = 0;
     s->mem_cache_fctrl = 0;
     s->mem_sus_st = 0;
     memset(s->data_reg, 0, ESP32C3_SPI_BUF_WORDS * sizeof(uint32_t));
+
+    s->mem_misc = FIELD_DP32(s->mem_misc, SPI_MEM_MISC, CS0_DIS, 0);
+    s->mem_misc = FIELD_DP32(s->mem_misc, SPI_MEM_MISC, CS1_DIS, 1);
 
     s->mem_ctrl1 = FIELD_DP32(s->mem_ctrl1, SPI_MEM_CTRL1, CS_HOLD_DLY_RES, 0x3ff);
     s->mem_clock = FIELD_DP32(s->mem_clock, SPI_MEM_CLOCK, CLKCNT_N, 3);
