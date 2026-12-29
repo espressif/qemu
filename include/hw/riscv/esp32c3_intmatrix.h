@@ -49,7 +49,7 @@
 #define ESP32C3_INTMATRIX_IO_STATUS_END   (0x100 / sizeof(uint32_t))
 #define ESP32C3_INTMATRIX_IO_PRIO_START (0x118 / sizeof(uint32_t))
 
-#define ESP32C3_INTMATRIX_IO_PRIO_END   (0x190 / sizeof(uint32_t))
+#define ESP32C3_INTMATRIX_IO_PRIO_END   (0x194 / sizeof(uint32_t))
 
 /**
  * The following registers are not part of any "register table", contrarily
@@ -101,6 +101,10 @@ typedef struct ESP32C3IntMatrixState {
 
 _Static_assert(sizeof(uint64_t) * 8 >= ESP32C3_INT_MATRIX_INPUTS,
                "A single 64-bit value must be able to represent a bitmap of all the interrupt sources");
+
+_Static_assert(ESP32C3_INTMATRIX_IO_PRIO_END -
+               ESP32C3_INTMATRIX_IO_PRIO_START == ESP32C3_CPU_INT_COUNT,
+               "Priority register range must cover all CPU interrupt lines");
 
 typedef enum {
     ETS_WIFI_MAC_INTR_SOURCE = 0,               /**< interrupt of WiFi MAC, level*/

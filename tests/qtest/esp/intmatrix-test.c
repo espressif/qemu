@@ -1,5 +1,6 @@
 /*
- * QTest for ESP interrupt matrix INTR_STATUS registers and Region 0 layouts.
+ * QTest for ESP interrupt matrix INTR_STATUS registers, Region 0 layouts,
+ * and legacy INTC / PLIC CPU line priority registers.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 or
@@ -189,6 +190,141 @@ static void test_no_c3_overlay(const void *data)
     qtest_quit(qts);
 }
 
+typedef struct {
+    const char *machine;
+    uint32_t map_base;
+    uint32_t ctrl_base;
+    uint32_t enable_off;
+    uint32_t type_off;
+    uint32_t eip_off;
+    uint32_t prio_off;
+    uint32_t thresh_off;
+    const char *intmatrix_path;
+    const char *out_irq_name;
+    int src0;
+    int src1;
+} IntcPrioCase;
+
+static void test_intc_prio_line31(const void *data)
+{
+    const IntcPrioCase *c = data;
+    QTestState *qts = qtest_initf("-machine %s", c->machine);
+    const uint32_t low_line = 30;
+    const uint32_t high_line = 31;
+    const uint32_t both_mask = BIT(low_line) | BIT(high_line);
+
+    qtest_irq_intercept_out_named(qts, c->intmatrix_path, c->out_irq_name);
+
+    /* Reset defaults for priority registers 1..31 and threshold are 0 */
+    for (uint32_t line = 1; line <= 31; line++) {
+        g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base,
+                                      c->prio_off + line * 4), ==, 0);
+    }
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->thresh_off), ==, 0);
+
+    /* All lines 1..31 accept 4-bit priorities without bleeding into THRESH */
+    for (uint32_t line = 1; line <= 31; line++) {
+        uint32_t prio = (line % 15) + 1;
+        esp_reg_writel(qts, c->ctrl_base, c->prio_off + line * 4,
+                       0xFFFFFFF0u | prio);
+    }
+    for (uint32_t line = 1; line <= 31; line++) {
+        uint32_t expected = (line % 15) + 1;
+        g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base,
+                                      c->prio_off + line * 4), ==, expected);
+    }
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->thresh_off), ==, 0);
+
+    /* Line 31 masks writes to 4 bits and stays independent of THRESH */
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 0xFFFFFFFFu);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base,
+                                  c->prio_off + high_line * 4), ==, 0xF);
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 0xFFFFFFFFu);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->thresh_off), ==, 0xF);
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 0x5A);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base,
+                                  c->prio_off + high_line * 4), ==, 0xA);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->thresh_off), ==, 0xF);
+
+    /* Threshold arbitration between line 30 (prio 4) and line 31 (prio 7) */
+    esp_reg_writel(qts, c->map_base, c->src0 * 4, low_line);
+    esp_reg_writel(qts, c->map_base, c->src1 * 4, high_line);
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + low_line * 4, 4);
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 7);
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 1);
+    esp_reg_writel(qts, c->ctrl_base, c->type_off, 0);
+    esp_reg_writel(qts, c->ctrl_base, c->enable_off, both_mask);
+
+    set_source(qts, c->intmatrix_path, c->src0, 1);
+    set_source(qts, c->intmatrix_path, c->src1, 1);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, both_mask);
+    g_assert_true(qtest_get_irq(qts, low_line));
+    g_assert_true(qtest_get_irq(qts, high_line));
+
+    /* Threshold 5 masks line 30 while line 31 remains asserted */
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 5);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, BIT(high_line));
+    g_assert_false(qtest_get_irq(qts, low_line));
+    g_assert_true(qtest_get_irq(qts, high_line));
+
+    /* Threshold equal to line 31 priority still asserts; above it masks */
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 7);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, BIT(high_line));
+    g_assert_true(qtest_get_irq(qts, high_line));
+
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 8);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, high_line));
+
+    /* Updating line 31 priority re-evaluates output immediately */
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 10);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, BIT(high_line));
+    g_assert_true(qtest_get_irq(qts, high_line));
+
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 7);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, 0);
+    g_assert_false(qtest_get_irq(qts, high_line));
+
+    /* Max 4-bit priority (15) asserts against max threshold (15) */
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 15);
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 15);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) & both_mask,
+                    ==, BIT(high_line));
+    g_assert_true(qtest_get_irq(qts, high_line));
+
+    /* Edge-triggered line 31 latches under threshold, asserts on prio raise */
+    set_source(qts, c->intmatrix_path, c->src0, 0);
+    set_source(qts, c->intmatrix_path, c->src1, 0);
+    esp_reg_writel(qts, c->ctrl_base, c->type_off, BIT(high_line));
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 3);
+    esp_reg_writel(qts, c->ctrl_base, c->thresh_off, 5);
+    set_source(qts, c->intmatrix_path, c->src1, 1);
+    set_source(qts, c->intmatrix_path, c->src1, 0);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) &
+                    BIT(high_line), ==, 0);
+    g_assert_false(qtest_get_irq(qts, high_line));
+    esp_reg_writel(qts, c->ctrl_base, c->prio_off + high_line * 4, 5);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off) &
+                    BIT(high_line), ==, BIT(high_line));
+    g_assert_true(qtest_get_irq(qts, high_line));
+
+    /* System reset restores line 31 priority and lowers its output */
+    esp_qtest_system_reset(qts);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base,
+                                  c->prio_off + high_line * 4), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->thresh_off), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, c->ctrl_base, c->eip_off), ==, 0);
+    g_assert_false(qtest_get_irq(qts, high_line));
+
+    qtest_quit(qts);
+}
+
 static void register_intmatrix_tests(void)
 {
     static const IntMatrixCase cases[] = {
@@ -306,6 +442,51 @@ static void register_intmatrix_tests(void)
                        test_p4_high_sources);
     }
 
+    static const IntcPrioCase prio_cases[] = {
+        {
+            .machine = "esp32c3",
+            .map_base = 0x600C2000,
+            .ctrl_base = 0x600C2000,
+            .enable_off = 0x104,
+            .type_off = 0x108,
+            .eip_off = 0x110,
+            .prio_off = 0x114,
+            .thresh_off = 0x194,
+            .intmatrix_path = "/machine/intmatrix",
+            .out_irq_name = "misc.esp32c3.intmatrix.out_irqs",
+            .src0 = 52,
+            .src1 = 53,
+        },
+        {
+            .machine = "esp32c6",
+            .map_base = 0x60010000,
+            .ctrl_base = 0x20001000,
+            .enable_off = 0x00,
+            .type_off = 0x04,
+            .eip_off = 0x0C,
+            .prio_off = 0x10,
+            .thresh_off = 0x90,
+            .intmatrix_path = "/machine/intmatrix",
+            .out_irq_name = "misc.esp32c6.intmatrix.out_irqs",
+            .src0 = 25,
+            .src1 = 26,
+        },
+        {
+            .machine = "esp32h2",
+            .map_base = 0x60010000,
+            .ctrl_base = 0x20001000,
+            .enable_off = 0x00,
+            .type_off = 0x04,
+            .eip_off = 0x0C,
+            .prio_off = 0x10,
+            .thresh_off = 0x90,
+            .intmatrix_path = "/machine/intmatrix",
+            .out_irq_name = "misc.esp32h2.intmatrix.out_irqs",
+            .src0 = 10,
+            .src1 = 11,
+        },
+    };
+
     for (size_t i = 0; i < ARRAY_SIZE(overlay_cases); i++) {
         if (!qtest_has_machine(overlay_cases[i].machine)) {
             continue;
@@ -314,6 +495,16 @@ static void register_intmatrix_tests(void)
             g_strdup_printf("/esp/intmatrix/%s/no-c3-overlay",
                             overlay_cases[i].machine);
         qtest_add_data_func(path, &overlay_cases[i], test_no_c3_overlay);
+    }
+
+    for (size_t i = 0; i < ARRAY_SIZE(prio_cases); i++) {
+        if (!qtest_has_machine(prio_cases[i].machine)) {
+            continue;
+        }
+        g_autofree char *path =
+            g_strdup_printf("/esp/intmatrix/%s/prio-line31",
+                            prio_cases[i].machine);
+        qtest_add_data_func(path, &prio_cases[i], test_intc_prio_line31);
     }
 }
 
