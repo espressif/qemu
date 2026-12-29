@@ -172,15 +172,40 @@ static void irq_handler(void *opaque, int n, int level)
     update_line(s, line);
 }
 
-/* Region 0 — Interrupt mapping registers */
+/* Region 0 — Interrupt mapping and status registers */
+
+/*
+ * Sources 0..127 map at 0x000..0x1fc, followed by INTR_STATUS_REG_0..3 at
+ * 0x200..0x20c and CLOCK_GATE at 0x210. Rev >= 3.0 appends three map registers
+ * at 0x214..0x21c (IDF source IDs 133..135) and INTR_STATUS_REG_4 at 0x220.
+ */
+#define MAP_LO_END          128
+#define MAP_STATUS_START    (0x200 / sizeof(uint32_t))
+#define MAP_STATUS_END      (0x210 / sizeof(uint32_t))
+#define MAP_HI_START        (0x214 / sizeof(uint32_t))
+#define MAP_STATUS4_REG     (0x220 / sizeof(uint32_t))
+
+static bool is_map_index(uint32_t idx)
+{
+    return idx < MAP_LO_END ||
+           (idx >= MAP_HI_START && idx < ESP32P4_INT_MATRIX_INPUTS);
+}
 
 static uint64_t map_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESP32P4IntMatrixState *s = ESP32P4_INTMATRIX(opaque);
     const uint32_t idx = addr / sizeof(uint32_t);
 
-    if (idx < ESP32P4_INT_MATRIX_INPUTS) {
+    if (is_map_index(idx)) {
         return s->irq_map[idx];
+    } else if (idx >= MAP_STATUS_START && idx < MAP_STATUS_END) {
+        /* Raw source levels (0..127), regardless of mapping. Read-only. */
+        const uint32_t word = idx - MAP_STATUS_START;
+        return (uint32_t)(s->irq_levels[word / 2] >> ((word % 2) * 32));
+    } else if (idx == MAP_STATUS4_REG) {
+        /* Raw source levels for rev >= 3.0 sources 133..135 in bits [2:0]. */
+        const unsigned shift = MAP_HI_START - MAP_LO_END;
+        return (uint32_t)((s->irq_levels[2] >> shift) & 0x7u);
     }
     return 0;
 }
@@ -191,7 +216,7 @@ static void map_write(void *opaque, hwaddr addr, uint64_t value,
     ESP32P4IntMatrixState *s = ESP32P4_INTMATRIX(opaque);
     const uint32_t idx = addr / sizeof(uint32_t);
 
-    if (idx < ESP32P4_INT_MATRIX_INPUTS) {
+    if (is_map_index(idx)) {
         const uint8_t old_line = s->irq_map[idx];
         const uint8_t new_line = value & 0x3f;
         if (old_line != new_line) {
