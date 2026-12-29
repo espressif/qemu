@@ -38,7 +38,7 @@ typedef struct ESP32H4IntMatrixState {
     uint8_t irq_prio[ESP32H4_CPU_INT_COUNT + 1];
     uint8_t irq_thres;
     uint64_t irq_enabled;
-    uint64_t irq_trigger;
+    uint64_t irq_edge_pending;
 
     uint64_t irq_levels[2];
 

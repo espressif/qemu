@@ -629,6 +629,14 @@ void esp_cpu_set_mie_changed_cb(EspRISCVCPU *cpu,
     cpu->mie_changed_opaque = opaque;
 }
 
+void esp_cpu_set_clic_shv_ack_cb(EspRISCVCPU *cpu,
+                                 void (*cb)(void *opaque, uint32_t line),
+                                 void *opaque)
+{
+    cpu->clic_shv_ack_cb = cb;
+    cpu->clic_shv_ack_opaque = opaque;
+}
+
 
 static int esp_cpu_clic_line_mode(EspRISCVCPU *cpu, uint32_t line)
 {
@@ -919,6 +927,9 @@ static bool esp_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
                                             ESP_CPU_MINTSTATUS_MIL_S, 8, level);
 
                 if (cpu->clic_line_attr[m_cause] & ESP_CPU_CLIC_ATTR_SHV) {
+                    if (cpu->clic_shv_ack_cb) {
+                        cpu->clic_shv_ack_cb(cpu->clic_shv_ack_opaque, m_cause);
+                    }
                     uint32_t handler = 0;
                     cpu_memory_rw_debug(cs, cpu->mtvt + 4 * m_cause,
                                         (uint8_t *)&handler, 4, false);
@@ -966,6 +977,9 @@ static bool esp_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
                                             ESP_CPU_MINTSTATUS_SIL_S, 8, level);
 
                 if (cpu->clic_line_attr[s_cause] & ESP_CPU_CLIC_ATTR_SHV) {
+                    if (cpu->clic_shv_ack_cb) {
+                        cpu->clic_shv_ack_cb(cpu->clic_shv_ack_opaque, s_cause);
+                    }
                     uint32_t handler = 0;
                     cpu_memory_rw_debug(cs, cpu->stvt + 4 * s_cause,
                                         (uint8_t *)&handler, 4, false);

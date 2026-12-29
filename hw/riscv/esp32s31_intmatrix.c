@@ -43,6 +43,23 @@
 
 /* Read from ESP32-S31 v0.0 silicon: num_int=48, ctlbits=3 */
 #define S31_CLIC_INFO_VALUE     0x08600030
+#define CLIC_CTL_PAD_MASK       0x1Fu
+#define CLIC_ATTR_MODE_MASK     0xC0u
+#define CLIC_ATTR_MODE_M        0xC0u
+#define CLIC_ATTR_WRITABLE_MASK 0x07u
+#define CLIC_ATTR_TRIG_SHIFT    1
+#define CLIC_ATTR_TRIG_MASK     0x03u
+#define CLIC_TRIG_EDGE_POS      0x01u
+#define CLIC_TRIG_EDGE_NEG      0x03u
+#define CLIC_CTRL_RESET_VALUE   ((CLIC_CTL_PAD_MASK << 24) | \
+                                 (CLIC_ATTR_MODE_M << 16))
+
+static uint8_t sanitize_attr(const ESP32S31IntMatrixState *s, uint8_t attr)
+{
+    uint8_t mode = extract32(s->clic_config, 4, 2) ? (attr & CLIC_ATTR_MODE_MASK)
+                                                   : CLIC_ATTR_MODE_M;
+    return mode | (attr & CLIC_ATTR_WRITABLE_MASK);
+}
 
 static bool line_is_smode(const ESP32S31IntMatrixState *s, int line)
 {
@@ -54,23 +71,44 @@ static bool line_is_smode(const ESP32S31IntMatrixState *s, int line)
     return (attr >> 6) == 1;
 }
 
-static bool line_is_edge(const ESP32S31IntMatrixState *s, int line)
+static uint8_t line_trig(const ESP32S31IntMatrixState *s, int line)
 {
     if (line <= 0 || line >= ESP32S31_CLIC_NUM_INT) {
-        return false;
+        return 0;
     }
-    uint8_t attr = (s->clic_ctrl[line] >> 16) & 0xFF;
-    return (attr & 0x02) != 0;
+    uint8_t attr = (s->clic_ctrl[line] >> 16) & 0xFFu;
+    return (attr >> CLIC_ATTR_TRIG_SHIFT) & CLIC_ATTR_TRIG_MASK;
+}
+
+static bool line_is_edge(const ESP32S31IntMatrixState *s, int line)
+{
+    return (line_trig(s, line) & 1u) != 0;
 }
 
 static int get_output_line_level(ESP32S31IntMatrixState *s, int line)
 {
+    if (line <= 0 || line > ESP32S31_CPU_INT_COUNT) {
+        return 0;
+    }
     for (int i = 0; i < ESP32S31_INT_MATRIX_INPUTS; i++) {
         if (s->irq_map[i] == line && LEVELS_SET(s->irq_levels, i)) {
             return 1;
         }
     }
     return 0;
+}
+
+static void maybe_latch_edge(ESP32S31IntMatrixState *s, int line,
+                             int old_level, int new_level)
+{
+    if (line <= 0 || line > ESP32S31_CPU_INT_COUNT || old_level == new_level) {
+        return;
+    }
+    const uint8_t trig = line_trig(s, line);
+    if ((trig == CLIC_TRIG_EDGE_POS && !old_level && new_level) ||
+        (trig == CLIC_TRIG_EDGE_NEG && old_level && !new_level)) {
+        s->irq_edge_pending |= BIT_ULL(line);
+    }
 }
 
 static bool line_is_pending(ESP32S31IntMatrixState *s, int line)
@@ -115,6 +153,15 @@ static void refresh_all(ESP32S31IntMatrixState *s)
     }
 }
 
+static void clic_shv_ack(void *opaque, uint32_t line)
+{
+    ESP32S31IntMatrixState *s = ESP32S31_INTMATRIX(opaque);
+    if (line > 0 && line <= ESP32S31_CPU_INT_COUNT && line_is_edge(s, line)) {
+        s->irq_edge_pending &= ~BIT_ULL(line);
+        update_line(s, line);
+    }
+}
+
 static void irq_handler(void *opaque, int n, int level)
 {
     ESP32S31IntMatrixState *s = ESP32S31_INTMATRIX(opaque);
@@ -122,21 +169,21 @@ static void irq_handler(void *opaque, int n, int level)
 
     level = level ? 1 : 0;
     const int former_level = LEVELS_SET(s->irq_levels, n) ? 1 : 0;
+    if (former_level == level) {
+        return;
+    }
 
+    const int line = s->irq_map[n];
+    const int old_out = get_output_line_level(s, line);
     if (level) {
         LEVELS_RAISE(s->irq_levels, n);
     } else {
         LEVELS_LOWER(s->irq_levels, n);
     }
+    const int new_out = get_output_line_level(s, line);
 
-    if (former_level != level) {
-        int line = s->irq_map[n];
-        if (level && line > 0 && line <= ESP32S31_CPU_INT_COUNT &&
-            line_is_edge(s, line)) {
-            s->irq_edge_pending |= BIT_ULL(line);
-        }
-        update_line(s, line);
-    }
+    maybe_latch_edge(s, line, old_out, new_out);
+    update_line(s, line);
 }
 
 /* Region 0 — Interrupt mapping & status registers */
@@ -171,12 +218,14 @@ static void map_write(void *opaque, hwaddr addr, uint64_t value,
         const uint8_t old_line = s->irq_map[idx];
         const uint8_t new_line = value & 0x3f;
         s->irq_map_raw[idx] = value & 0x3ff;
-        s->irq_map[idx] = new_line;
         if (old_line != new_line) {
-            if (new_line > 0 && new_line <= ESP32S31_CPU_INT_COUNT &&
-                line_is_edge(s, new_line) && LEVELS_SET(s->irq_levels, idx)) {
-                s->irq_edge_pending |= BIT_ULL(new_line);
-            }
+            const int old_prev = get_output_line_level(s, old_line);
+            const int new_prev = get_output_line_level(s, new_line);
+            s->irq_map[idx] = new_line;
+            const int old_now = get_output_line_level(s, old_line);
+            const int new_now = get_output_line_level(s, new_line);
+            maybe_latch_edge(s, old_line, old_prev, old_now);
+            maybe_latch_edge(s, new_line, new_prev, new_now);
             update_line(s, old_line);
             update_line(s, new_line);
         }
@@ -214,19 +263,18 @@ static uint64_t clic_read_common(ESP32S31IntMatrixState *s, hwaddr addr,
             if (smode && !line_is_smode(s, line)) {
                 return 0;
             }
-            uint32_t val = s->clic_ctrl[line] & ~1u;
-            if (line <= ESP32S31_CPU_INT_COUNT) {
-                if (s->irq_enabled & BIT_ULL(line)) {
-                    val |= (1 << 8);
-                } else {
-                    val &= ~(1 << 8);
-                }
-                val = (val & ~(0xFFu << 24)) |
-                      ((uint32_t)s->irq_prio[line] << 24);
-                if (line_is_pending(s, line)) {
-                    val |= 1;
-                }
-            }
+            uint8_t ip = line_is_pending(s, line) ? 1u : 0u;
+            uint8_t ie = (line <= ESP32S31_CPU_INT_COUNT &&
+                          BIT_SET(s->irq_enabled, line)) ? 1u : 0u;
+            uint8_t attr = sanitize_attr(s, (s->clic_ctrl[line] >> 16) & 0xFFu);
+            uint8_t ctl = ((line <= ESP32S31_CPU_INT_COUNT)
+                           ? s->irq_prio[line]
+                           : ((s->clic_ctrl[line] >> 24) & 0xFFu)) |
+                          CLIC_CTL_PAD_MASK;
+            uint32_t val = (uint32_t)ip |
+                           ((uint32_t)ie << 8) |
+                           ((uint32_t)attr << 16) |
+                           ((uint32_t)ctl << 24);
             return val >> ((addr & 3) * 8);
         }
     }
@@ -268,6 +316,8 @@ static void clic_write_common(ESP32S31IntMatrixState *s, hwaddr addr,
             if (smode && !line_is_smode(s, line)) {
                 return;
             }
+            const bool was_edge = line_is_edge(s, line);
+            const int old_level = get_output_line_level(s, line);
             uint32_t old = s->clic_ctrl[line];
             uint32_t cur = old;
             const uint32_t byte_off = addr & 3;
@@ -275,21 +325,39 @@ static void clic_write_common(ESP32S31IntMatrixState *s, hwaddr addr,
             for (unsigned i = 0; i < size; i++) {
                 const uint32_t b = byte_off + i;
                 const uint32_t shift = b * 8;
-                uint8_t byte_val = (uint8_t)((value >> (i * 8)) & 0xFF);
+                uint8_t byte_val = (uint8_t)((value >> (i * 8)) & 0xFFu);
                 if (b == 0) {
                     ip_written = true;
-                }
-                if (smode && b == 2) {
-                    /* S-mode cannot change attr.mode bits [7:6] */
-                    byte_val = (byte_val & 0x3Fu) | ((old >> 16) & 0xC0u);
+                    byte_val &= 1u;
+                } else if (b == 1) {
+                    byte_val &= 1u;
+                } else if (b == 2) {
+                    if (smode) {
+                        /* S-mode cannot change attr.mode bits [7:6] */
+                        byte_val = (byte_val & CLIC_ATTR_WRITABLE_MASK) |
+                                   ((old >> 16) & CLIC_ATTR_MODE_MASK);
+                    } else {
+                        byte_val = sanitize_attr(s, byte_val);
+                    }
+                } else if (b == 3) {
+                    byte_val |= CLIC_CTL_PAD_MASK;
                 }
                 cur &= ~(0xFFu << shift);
                 cur |= ((uint32_t)byte_val) << shift;
             }
             s->clic_ctrl[line] = cur;
 
-            if (ip_written && line_is_edge(s, line)) {
-                if (cur & 1) {
+            const bool now_edge = line_is_edge(s, line);
+            if (!was_edge && now_edge) {
+                if (old_level) {
+                    s->irq_edge_pending |= BIT_ULL(line);
+                } else {
+                    s->irq_edge_pending &= ~BIT_ULL(line);
+                }
+            } else if (was_edge && !now_edge) {
+                s->irq_edge_pending &= ~BIT_ULL(line);
+            } else if (was_edge && ip_written) {
+                if (cur & 1u) {
                     s->irq_edge_pending |= BIT_ULL(line);
                 } else {
                     s->irq_edge_pending &= ~BIT_ULL(line);
@@ -302,9 +370,9 @@ static void clic_write_common(ESP32S31IntMatrixState *s, hwaddr addr,
             } else {
                 s->irq_enabled &= ~BIT_ULL(line);
             }
-            s->irq_prio[line] = (cur >> 24) & 0xff;
+            s->irq_prio[line] = ((cur >> 24) & 0xFFu) | CLIC_CTL_PAD_MASK;
             if (s->cpu) {
-                esp_cpu_clic_set_line(s->cpu, line, (cur >> 16) & 0xff,
+                esp_cpu_clic_set_line(s->cpu, line, (cur >> 16) & 0xFFu,
                                       s->irq_prio[line]);
             }
 
@@ -361,8 +429,12 @@ static void esp32s31_intmatrix_reset_hold(Object *obj, ResetType type)
 
     memset(s->irq_map, 0, sizeof(s->irq_map));
     memset(s->irq_map_raw, 0, sizeof(s->irq_map_raw));
-    memset(s->irq_prio, 0, sizeof(s->irq_prio));
-    memset(s->clic_ctrl, 0, sizeof(s->clic_ctrl));
+    for (int i = 0; i <= ESP32S31_CPU_INT_COUNT; i++) {
+        s->irq_prio[i] = CLIC_CTL_PAD_MASK;
+    }
+    for (int i = 0; i < ESP32S31_CLIC_NUM_INT; i++) {
+        s->clic_ctrl[i] = CLIC_CTRL_RESET_VALUE;
+    }
     memset(s->irq_levels, 0, sizeof(s->irq_levels));
     s->clic_config = 1; /* NVBITS=1 */
     s->irq_thres = 0;
@@ -381,6 +453,10 @@ static void esp32s31_intmatrix_reset_hold(Object *obj, ResetType type)
 
 static void esp32s31_intmatrix_realize(DeviceState *dev, Error **errp)
 {
+    ESP32S31IntMatrixState *s = ESP32S31_INTMATRIX(dev);
+    if (s->cpu) {
+        esp_cpu_set_clic_shv_ack_cb(s->cpu, clic_shv_ack, s);
+    }
     esp32s31_intmatrix_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
 }
 

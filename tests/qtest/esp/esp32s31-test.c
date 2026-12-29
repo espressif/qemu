@@ -731,7 +731,7 @@ static void test_s31_sclic_delegation(void)
     esp_reg_writel(qts, DR_REG_SCLIC_BASE, line16_off,
                    (0x80U << 24) | (3U << 22) | BIT(8));
     uint32_t s16 = esp_reg_readl(qts, DR_REG_SCLIC_BASE, line16_off);
-    g_assert_cmphex(s16 & (0xFFU << 24), ==, 0x80U << 24);
+    g_assert_cmphex(s16 & (0xFFU << 24), ==, 0x9FU << 24);
     g_assert_cmphex((s16 >> 22) & 0x3, ==, 1); /* mode stayed S */
     g_assert_true((s16 & BIT(8)) != 0);
 
@@ -739,7 +739,7 @@ static void test_s31_sclic_delegation(void)
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, line17_off), ==, 0);
     esp_reg_writel(qts, DR_REG_SCLIC_BASE, line17_off, (0xF0U << 24) | BIT(8));
     uint32_t m17 = esp_reg_readl(qts, DR_REG_CLIC_BASE, line17_off);
-    g_assert_cmphex(m17 & (0xFFU << 24), ==, 0x40U << 24);
+    g_assert_cmphex(m17 & (0xFFU << 24), ==, 0x5FU << 24);
     g_assert_cmphex(m17 & BIT(8), ==, 0);
 
     /* S-mode threshold 0xFF masks even max-priority line 16 */

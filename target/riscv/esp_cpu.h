@@ -118,6 +118,10 @@ typedef struct EspRISCVCPU {
      * can refresh the per-line IRQ assertion state. */
     void (*mie_changed_cb)(void *opaque);
     void *mie_changed_opaque;
+    /* Optional notifier invoked when a CLIC core takes a hardware-vectored
+     * (SHV) interrupt, so the intmatrix can auto-clear edge-triggered ip. */
+    void (*clic_shv_ack_cb)(void *opaque, uint32_t line);
+    void *clic_shv_ack_opaque;
     /* On a CLIC core the per-line external-interrupt enable lives in the CLIC's
      * clicintie[] bytes, which the intmatrix already honours, and mie has no
      * MEIE bit at all. The ESP32-P4 mask ROM clears mie before handing control
@@ -199,6 +203,15 @@ void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint32_t cliccfg);
 void esp_cpu_set_mie_changed_cb(EspRISCVCPU *cpu,
                                 void (*cb)(void *opaque),
                                 void *opaque);
+
+/**
+ * Register a callback invoked when a CLIC core takes a hardware-vectored
+ * (SHV) interrupt on `line`, allowing the intmatrix to clear edge-triggered
+ * pending state per the CLIC specification.
+ */
+void esp_cpu_set_clic_shv_ack_cb(EspRISCVCPU *cpu,
+                                 void (*cb)(void *opaque, uint32_t line),
+                                 void *opaque);
 
 
 typedef struct EspRISCVCPUClass {
