@@ -3371,13 +3371,23 @@ static uint16_t reverse(uint16_t x, unsigned int order)
 
 void HELPER(bitrev_s3)(CPUXtensaState *env, uint32_t qa, uint32_t as)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    unsigned int order = tie->fft_width & 0xf;
-    for (int i = 0; i < 8; i++)
-    {
-        tie->Q[qa].u16[i] = as + i;
-        uint16_t rev = reverse(as + i, order);
-        if (rev > tie->Q[qa].u16[i]) tie->Q[qa].u16[i] = rev;
+    static const unsigned int order_map[8] = { 8, 9, 10, 3, 4, 5, 6, 7 };
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+    unsigned int order = order_map[tie->fft_width & 0x7];
+    uint16_t mask = (1u << order) - 1;
+
+    /*
+     * Hardware decodes fft_bit_width[2:0] via order_map, masks (as + i) to
+     * order bits, and clears lanes 6..7 when order is 3.
+     */
+    for (int i = 0; i < 8; i++) {
+        if (order == 3 && i >= 6) {
+            tie->Q[qa].u16[i] = 0;
+            continue;
+        }
+        uint16_t val = (as + i) & mask;
+        uint16_t rev = reverse(val, order);
+        tie->Q[qa].u16[i] = rev > val ? rev : val;
     }
 }
 
