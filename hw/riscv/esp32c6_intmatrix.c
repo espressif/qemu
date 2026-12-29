@@ -26,12 +26,7 @@
 #include "hw/riscv/esp32c6_intmatrix.h"
 #include "esp_cpu.h"
 
-#define INTMATRIX_DEBUG   0
-#define INTMATRIX_WARNING 0
-
 #define BIT_SET(reg, bit)    ((reg) & BIT(bit))
-#define CLEAR_BIT(reg, bit)  do { (reg) &= ~BIT(bit); } while (0)
-#define SET_BIT(reg, bit)    do { (reg) |= BIT(bit); } while (0)
 
 #define LEVELS_SET(a, b)     ((a)[(b) / 64] &  (1ULL << ((b) % 64)))
 #define LEVELS_RAISE(a, b)   do { (a)[(b) / 64] |=  (1ULL << ((b) % 64)); } while (0)
@@ -119,15 +114,9 @@ static void irq_handler(void *opaque, int n, int level)
 /*  Region 0 — Interrupt mapping registers                             */
 /* ------------------------------------------------------------------ */
 
-/* C6 mapping layout mirrors C3: first N words are source→line maps,
- * followed by priority / enable / type / threshold at the same offsets. */
+/* Region 0 holds source-to-line map registers followed by read-only status. */
 #define MAP_STATUS_START (0x134 / sizeof(uint32_t))
 #define MAP_STATUS_END   (0x140 / sizeof(uint32_t))
-#define MAP_PRIO_START  (0x118 / sizeof(uint32_t))
-#define MAP_PRIO_END    (0x190 / sizeof(uint32_t))
-#define MAP_ENABLE_REG  (0x104 / sizeof(uint32_t))
-#define MAP_TYPE_REG    (0x108 / sizeof(uint32_t))
-#define MAP_THRESH_REG  (0x194 / sizeof(uint32_t))
 
 static uint64_t map_read(void *opaque, hwaddr addr, unsigned int size)
 {
@@ -137,17 +126,9 @@ static uint64_t map_read(void *opaque, hwaddr addr, unsigned int size)
     if (idx < ESP32C6_INT_MATRIX_INPUTS) {
         return s->irq_map[idx];
     } else if (idx >= MAP_STATUS_START && idx < MAP_STATUS_END) {
-        /* Raw source levels, whatever the mapping. Read-only. */
+        /* Raw source levels, regardless of mapping. Read-only. */
         const uint32_t word = idx - MAP_STATUS_START;
         return (uint32_t)(s->irq_levels[word / 2] >> ((word % 2) * 32));
-    } else if (idx >= MAP_PRIO_START && idx < MAP_PRIO_END) {
-        return s->irq_prio[idx - MAP_PRIO_START + 1];
-    } else if (idx == MAP_THRESH_REG) {
-        return s->irq_thres;
-    } else if (idx == MAP_ENABLE_REG) {
-        return s->irq_enabled;
-    } else if (idx == MAP_TYPE_REG) {
-        return 0;
     }
     return 0;
 }
@@ -165,32 +146,6 @@ static void map_write(void *opaque, hwaddr addr, uint64_t value,
         if (old_line != new_line) {
             update_line(s, old_line);
             update_line(s, new_line);
-        }
-    } else if (idx >= MAP_STATUS_START && idx < MAP_STATUS_END) {
-        /* Read-only */
-    } else if (idx >= MAP_PRIO_START && idx < MAP_PRIO_END) {
-        const uint32_t line = idx - MAP_PRIO_START + 1;
-        s->irq_prio[line] = value & 0xf;
-        update_line(s, line);
-    } else if (idx == MAP_THRESH_REG) {
-        const uint8_t prio = value & 0xf;
-        if (prio != s->irq_thres) {
-            s->irq_thres = prio;
-            refresh_all(s);
-        }
-    } else if (idx == MAP_ENABLE_REG) {
-        const uint64_t prev = s->irq_enabled;
-        s->irq_enabled = value;
-        for (int i = 0; i <= ESP32C6_CPU_INT_COUNT; i++) {
-            if ((value & BIT(i)) != (prev & BIT(i))) {
-                update_line(s, i);
-            }
-        }
-    } else if (idx == MAP_TYPE_REG) {
-        if (value != 0) {
-#if INTMATRIX_WARNING
-            warn_report("[C6-INTMATRIX] Edge-triggered interrupts not supported\n");
-#endif
         }
     }
 }
@@ -309,7 +264,6 @@ static void esp32c6_intmatrix_reset_hold(Object *obj, ResetType type)
     s->irq_thres = 0;
     s->irq_levels[0] = 0;
     s->irq_levels[1] = 0;
-    s->irq_trigger = 0;
     s->irq_enabled = 0;
     for (int i = 0; i <= ESP32C6_CPU_INT_COUNT; i++) {
         qemu_irq_lower(s->out_irqs[i]);

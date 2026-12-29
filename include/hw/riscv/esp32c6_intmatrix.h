@@ -45,7 +45,6 @@ typedef struct ESP32C6IntMatrixState {
     uint8_t irq_prio[ESP32C6_CPU_INT_COUNT + 1];
     uint8_t irq_thres;
     uint64_t irq_enabled;
-    uint64_t irq_trigger;
 
     /* >64 sources, so use a two-element array */
     uint64_t irq_levels[2];
