@@ -46,15 +46,32 @@ static uint32_t esp32s3_clock_get_ext_dev_enc_dec_ctrl(ESP32S3ClockState *s)
     return s->sys_ext_dev_enc_dec_ctrl;
 }
 
+static bool esp32s3_clock_appcpu_stalled(const ESP32S3ClockState *s)
+{
+    bool runstall = FIELD_EX32(s->core_1_control_0,
+                               SYSTEM_CORE_1_CONTROL_0_REG,
+                               CONTROL_CORE_1_RUNSTALL);
+    bool clkgate = FIELD_EX32(s->core_1_control_0,
+                              SYSTEM_CORE_1_CONTROL_0_REG,
+                              CONTROL_CORE_1_CLKGATE_EN);
+    bool resetting = FIELD_EX32(s->core_1_control_0,
+                                SYSTEM_CORE_1_CONTROL_0_REG,
+                                CONTROL_CORE_1_RESETING);
+    return runstall || resetting || !clkgate;
+}
+
 static uint64_t esp32s3_clock_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESP32S3ClockState *s = ESP32S3_CLOCK(opaque);
     uint64_t r = 0;
 
-    switch(addr) {
-        case A_SYSTEM_CORE_1_CONTROL_1_REG:
-                r = s->app_cpu_addr;
-            break;
+    switch (addr) {
+    case A_SYSTEM_CORE_1_CONTROL_0_REG:
+        r = s->core_1_control_0;
+        break;
+    case A_SYSTEM_CORE_1_CONTROL_1_REG:
+        r = s->app_cpu_addr;
+        break;
         case A_SYSTEM_CPU_PER_CONF:
             r = s->cpuperconf;
             break;
@@ -96,24 +113,41 @@ static void esp32s3_clock_write(void *opaque, hwaddr addr, uint64_t value,
 {
     ESP32S3ClockState *s = ESP32S3_CLOCK(opaque);
 
-    switch(addr) {
-        case A_SYSTEM_CORE_1_CONTROL_1_REG:
-                s->app_cpu_addr = (uint32_t)value;
-            break;
-        case A_SYSTEM_PERIP_CLK_EN0:
-            s->perip_clk_en0 = value;
-            break;
-        case A_SYSTEM_PERIP_RST_EN0: {
-            const uint32_t rising = (uint32_t)value & ~s->perip_rst_en0;
-            s->perip_rst_en0 = value;
-            if (rising & R_SYSTEM_PERIP_RST_EN0_SPI2_RST_MASK) {
-                qemu_irq_pulse(s->gpspi_rst[0]);
-            }
-            if (rising & R_SYSTEM_PERIP_RST_EN0_SPI3_RST_MASK) {
-                qemu_irq_pulse(s->gpspi_rst[1]);
-            }
-            break;
+    switch (addr) {
+    case A_SYSTEM_CORE_1_CONTROL_0_REG: {
+        uint32_t old = s->core_1_control_0;
+        s->core_1_control_0 = value &
+            (R_SYSTEM_CORE_1_CONTROL_0_REG_CONTROL_CORE_1_RUNSTALL_MASK |
+             R_SYSTEM_CORE_1_CONTROL_0_REG_CONTROL_CORE_1_CLKGATE_EN_MASK |
+             R_SYSTEM_CORE_1_CONTROL_0_REG_CONTROL_CORE_1_RESETING_MASK);
+        bool old_reset = FIELD_EX32(old, SYSTEM_CORE_1_CONTROL_0_REG,
+                                    CONTROL_CORE_1_RESETING);
+        bool new_reset = FIELD_EX32(s->core_1_control_0,
+                                    SYSTEM_CORE_1_CONTROL_0_REG,
+                                    CONTROL_CORE_1_RESETING);
+        if (old_reset && !new_reset) {
+            qemu_irq_pulse(s->appcpu_reset_req);
         }
+        qemu_set_irq(s->appcpu_stall_req, esp32s3_clock_appcpu_stalled(s));
+        break;
+    }
+    case A_SYSTEM_CORE_1_CONTROL_1_REG:
+        s->app_cpu_addr = (uint32_t)value;
+        break;
+    case A_SYSTEM_PERIP_CLK_EN0:
+        s->perip_clk_en0 = value;
+        break;
+    case A_SYSTEM_PERIP_RST_EN0: {
+        const uint32_t rising = (uint32_t)value & ~s->perip_rst_en0;
+        s->perip_rst_en0 = value;
+        if (rising & R_SYSTEM_PERIP_RST_EN0_SPI2_RST_MASK) {
+            qemu_irq_pulse(s->gpspi_rst[0]);
+        }
+        if (rising & R_SYSTEM_PERIP_RST_EN0_SPI3_RST_MASK) {
+            qemu_irq_pulse(s->gpspi_rst[1]);
+        }
+        break;
+    }
         case A_SYSTEM_CPU_INTR_FROM_CPU_0:
         case A_SYSTEM_CPU_INTR_FROM_CPU_1:
         case A_SYSTEM_CPU_INTR_FROM_CPU_2:
@@ -163,11 +197,17 @@ static void esp32s3_clock_reset_hold(Object *obj, ResetType type)
     s->perip_clk_en0 = 0;
     s->perip_rst_en0 = 0;
 
+    /* Core 1 starts held in reset with its clock gated off. */
+    s->core_1_control_0 =
+        R_SYSTEM_CORE_1_CONTROL_0_REG_CONTROL_CORE_1_RESETING_MASK;
+    s->app_cpu_addr = 0;
+
     /* Initialize the IRQs */
     s->levels = 0;
     for (int i = 0 ; i < ESP32S3_SYSTEM_CPU_INTR_COUNT; i++) {
         qemu_irq_lower(s->irqs[i]);
     }
+    qemu_set_irq(s->appcpu_stall_req, 1);
 }
 
 static void esp32s3_clock_realize(DeviceState *dev, Error **errp)
@@ -192,6 +232,10 @@ static void esp32s3_clock_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->gpspi_rst,
                              ESP32S3_CLOCK_GPSPI_RST_GPIO,
                              ESP32S3_GPSPI_RST_COUNT);
+    qdev_init_gpio_out_named(DEVICE(sbd), &s->appcpu_stall_req,
+                             ESP32S3_CLK_APPCPU_STALL_GPIO, 1);
+    qdev_init_gpio_out_named(DEVICE(sbd), &s->appcpu_reset_req,
+                             ESP32S3_CLK_APPCPU_RESET_GPIO, 1);
 }
 
 static void esp32s3_clock_class_init(ObjectClass *klass, void *data)

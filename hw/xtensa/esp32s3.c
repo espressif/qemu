@@ -164,6 +164,8 @@ typedef struct Esp32s3SocState {
     uint32_t requested_reset;
     /* What RTC_CNTL's stall line last asked for, per core. */
     bool cpu_stall_level[ESP32S3_CPU_COUNT];
+    /* Whether SYSTEM_CORE_1_CONTROL_0 holds core 1 stopped. */
+    bool appcpu_ctrl_stall;
     /* Runs while a core reset by the other core is still held. */
     QEMUTimer *cpu_reset_hold[ESP32S3_CPU_COUNT];
 } Esp32s3SocState;
@@ -208,6 +210,9 @@ static void esp32s3_update_runstall(Esp32s3SocState *s, int n)
 {
     CPUXtensaState *env = &s->cpu[n].env;
     bool hold = s->cpu_stall_level[n] || timer_pending(s->cpu_reset_hold[n]);
+    if (n == 1) {
+        hold = hold || s->appcpu_ctrl_stall;
+    }
 
     if (hold == env->runstall) {
         return;
@@ -289,6 +294,11 @@ static void esp32s3_cpu_reset(void* opaque, int n, int level)
             return;
         }
 
+        if (!current_cpu && n == 1) {
+            esp32s3_reset_one_core(s, n);
+            return;
+        }
+
         s->requested_reset = (n == 0) ? ESP32S3_SOC_RESET_PROCPU : ESP32S3_SOC_RESET_APPCPU;
         /*
          * A core resetting itself is the last step of a restart, so the chip
@@ -336,6 +346,14 @@ static void esp32s3_cpu_stall(void* opaque, int n, int level)
 
     s->cpu_stall_level[n] = level;
     esp32s3_update_runstall(s, n);
+}
+
+static void esp32s3_appcpu_ctrl_stall(void *opaque, int n, int level)
+{
+    Esp32s3SocState *s = ESP32S3_SOC(opaque);
+
+    s->appcpu_ctrl_stall = level != 0;
+    esp32s3_update_runstall(s, 1);
 }
 
 static void esp32s3_clk_update(void* opaque, int n, int level)
@@ -661,9 +679,13 @@ static void esp32s3_soc_init(Object *obj)
 
     object_initialize_child(obj, "rtc_cntl", &s->rtc_cntl, TYPE_ESP32S3_RTC_CNTL);
 
+    s->appcpu_ctrl_stall = true;
+
     qdev_init_gpio_in_named(DEVICE(s), esp32s3_dig_reset,  ESP32S3_RTC_DIG_RESET_GPIO, 1);
     qdev_init_gpio_in_named(DEVICE(s), esp32s3_cpu_reset,  ESP32S3_RTC_CPU_RESET_GPIO, ESP32S3_CPU_COUNT);
     qdev_init_gpio_in_named(DEVICE(s), esp32s3_cpu_stall,  ESP32S3_RTC_CPU_STALL_GPIO, ESP32S3_CPU_COUNT);
+    qdev_init_gpio_in_named(DEVICE(s), esp32s3_appcpu_ctrl_stall,
+                            ESP32S3_CLK_APPCPU_STALL_GPIO, 1);
     qdev_init_gpio_in_named(DEVICE(s), esp32s3_clk_update, ESP32S3_RTC_CLK_UPDATE_GPIO, 1);
 
     object_initialize_child(obj, "twai", &s->twai, TYPE_ESP32S3_TWAI);
@@ -848,6 +870,13 @@ static void esp32s3_machine_init(MachineState *machine)
             sysbus_connect_irq(SYS_BUS_DEVICE(&ss->clock), i,
                            qdev_get_gpio_in(intmatrix_dev, ETS_FROM_CPU_INTR0_SOURCE + i));
         }
+        qdev_connect_gpio_out_named(
+            DEVICE(&ss->clock), ESP32S3_CLK_APPCPU_STALL_GPIO, 0,
+            qdev_get_gpio_in_named(DEVICE(ss), ESP32S3_CLK_APPCPU_STALL_GPIO,
+                                   0));
+        qdev_connect_gpio_out_named(
+            DEVICE(&ss->clock), ESP32S3_CLK_APPCPU_RESET_GPIO, 0,
+            qdev_get_gpio_in_named(DEVICE(ss), ESP32S3_RTC_CPU_RESET_GPIO, 1));
     }
     /* Timer Groups realization */
     {

@@ -23,6 +23,9 @@
 #define ESP32S3_CLOCK_GPSPI_RST_GPIO    "esp32s3.clk.gpspi-rst"
 #define ESP32S3_GPSPI_RST_COUNT         2
 
+#define ESP32S3_CLK_APPCPU_STALL_GPIO   "appcpu-stall"
+#define ESP32S3_CLK_APPCPU_RESET_GPIO   "appcpu-reset"
+
 /**
  * Value for SYSTEM_SOC_CLK_SEL
  */
@@ -60,12 +63,15 @@ typedef struct ESP32S3ClockState {
     /* IRQs for crosscore interrupts */
     qemu_irq irqs[ESP32S3_SYSTEM_CPU_INTR_COUNT];
     qemu_irq gpspi_rst[ESP32S3_GPSPI_RST_COUNT];
+    qemu_irq appcpu_stall_req;
+    qemu_irq appcpu_reset_req;
 
     /* Bitmap that keeps the level of the IRQs */
     uint32_t levels;
 
     uint32_t perip_clk_en0;
     uint32_t perip_rst_en0;
+    uint32_t core_1_control_0;
     uint32_t app_cpu_addr;
     
     uint32_t sys_ext_dev_enc_dec_ctrl;
