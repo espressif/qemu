@@ -9,8 +9,8 @@ rom_greeting = "ESP-ROM:esp32c61-eco3-20250228"
 rom_rstboot = "rst:0x1 (POWERON),boot:0x2 (UART0_BOOT)"
 esptool_chip_info = "ESP32-C61N (revision v1.2)"
 idf_preview = false
-psram_qemu_args = []
-psram_sdkconfig = []
+psram_qemu_args = ["-m", "4M"]
+psram_sdkconfig = ["CONFIG_SPIRAM=y"]
 
 [efuse]
 base_reg = 0x2c

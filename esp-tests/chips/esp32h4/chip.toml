@@ -9,8 +9,8 @@ rom_greeting = "ESP-ROM:esp32h4-20250730"
 rom_rstboot = "rst:0x1 (POWERON),boot:0x26 (DOWNLOAD(USB/UART0/SPI))"
 esptool_chip_info = "ESP32-H4HR2 (revision v0.2)"
 idf_preview = true
-psram_qemu_args = []
-psram_sdkconfig = []
+psram_qemu_args = ["-m", "4M"]
+psram_sdkconfig = ["CONFIG_SPIRAM=y"]
 
 [efuse]
 base_reg = 0x2c
