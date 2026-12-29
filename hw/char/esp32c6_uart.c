@@ -16,6 +16,9 @@
 #include "qemu/module.h"
 #include "hw/char/esp32c6_uart.h"
 
+#define ESP32C6_UART_AUTOBAUD_BAUD 115200
+#define ESP32C6_UART_PULSE_IDLE    0xfff
+
 static uint64_t esp32c6_uart_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESP32C6UARTClass *class = ESP32C6_UART_GET_CLASS(opaque);
@@ -46,6 +49,15 @@ static uint64_t esp32c6_uart_read(void *opaque, hwaddr addr, unsigned int size)
         return FIELD_DP32(r, ESP32C6_UART_MEM_RX_STATUS, RX_SRAM_WADDR,
                           UART_FIFO_LENGTH + s->parent.rx_wr);
     }
+
+    case A_ESP32C6_UART_LOWPULSE:
+    case A_ESP32C6_UART_HIGHPULSE:
+        if (s->parent.reg[R_UART_RXD_CNT]) {
+            uint32_t sclk = ESP32_UART_GET_CLASS(s)->sclk_freq;
+            return (sclk + ESP32C6_UART_AUTOBAUD_BAUD / 2) /
+                   ESP32C6_UART_AUTOBAUD_BAUD - 1;
+        }
+        return ESP32C6_UART_PULSE_IDLE;
 
     case A_ESP32C6_UART_RXD_CNT:
         return s->parent.reg[R_UART_RXD_CNT];

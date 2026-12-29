@@ -221,8 +221,8 @@ static void uart_write(void *opaque, hwaddr addr,
                           FIELD_EX32(s->reg[R_UART_CLKDIV], UART_CLKDIV, CLKDIV_FRAG);
         unsigned baud_rate = 115200;
         if (clkdiv != 0) {
-            /* FIXME: this should depend on the APB frequency */
-            baud_rate = (unsigned) ((40000000ULL << 4) / clkdiv);
+            uint64_t sclk = ESP32_UART_GET_CLASS(s)->sclk_freq;
+            baud_rate = (unsigned) ((sclk << 4) / clkdiv);
         }
         s->baud_rate = baud_rate;
         break;
@@ -484,6 +484,7 @@ static void esp32_uart_class_init(ObjectClass *klass, void *data)
     class->uart_read = uart_read;
     class->rxfifo_rst_mask = R_UART_CONF0_RXFIFO_RST_MASK;
     class->rx_afifo_len = 0;
+    class->sclk_freq = 40000000;
 
     rc->phases.hold = esp32_uart_reset_hold;
     dc->realize = esp32_uart_realize;

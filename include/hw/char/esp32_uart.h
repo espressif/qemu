@@ -140,6 +140,8 @@ typedef struct ESPUARTClass {
     uint32_t rxfifo_rst_mask;
     /* Depth of the APB RX AFIFO prefetch buffer (0 on ESP32/S3/C3, 4 on C6+) */
     uint32_t rx_afifo_len;
+    /* Default UART function clock in Hz (XTAL_CLK on C3/C6+ chips) */
+    uint32_t sclk_freq;
 } ESP32UARTClass;
 
 

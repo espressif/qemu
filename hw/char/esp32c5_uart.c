@@ -11,10 +11,18 @@
 #include "qemu/module.h"
 #include "hw/char/esp32c5_uart.h"
 
+static void esp32c5_uart_class_init(ObjectClass *klass, void *data)
+{
+    ESP32UARTClass *esp32 = ESP32_UART_CLASS(klass);
+
+    esp32->sclk_freq = 48000000;
+}
+
 static const TypeInfo esp32c5_uart_info = {
     .name = TYPE_ESP32C5_UART,
     .parent = TYPE_ESP32C6_UART,
     .instance_size = sizeof(ESP32C5UARTState),
+    .class_init = esp32c5_uart_class_init,
     .class_size = sizeof(ESP32C5UARTClass),
 };
 
