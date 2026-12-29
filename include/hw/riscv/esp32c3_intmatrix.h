@@ -59,6 +59,10 @@
 
 #define ESP32C3_INTMATRIX_IO_TYPE_REG   (0x108 / sizeof(uint32_t))
 
+#define ESP32C3_INTMATRIX_IO_CLEAR_REG  (0x10c / sizeof(uint32_t))
+
+#define ESP32C3_INTMATRIX_IO_EIP_REG    (0x110 / sizeof(uint32_t))
+
 #define ESP32C3_INTMATRIX_IO_THRESH_REG (0x194 / sizeof(uint32_t))
 
 
@@ -78,9 +82,14 @@ typedef struct ESP32C3IntMatrixState {
     /* Current priority threshold of the CPU interrupts */
     uint8_t irq_thres;
     /* Bitmap that records the enabled/disabled interrupts */
-    uint64_t irq_enabled;
-    /* Bitmap that records the type of trigger for interrupts */
-    uint64_t irq_trigger;
+    uint32_t irq_enabled;
+    /* Bitmap that records the type of trigger for interrupts (0=level, 1=edge) */
+    uint32_t irq_type;
+    /* R/W mirror of CPU_INT_CLEAR_REG */
+    uint32_t irq_clear;
+    /* Latched rising-edge pending and CPU-claimed bitmaps for edge lines */
+    uint32_t irq_edge_pending;
+    uint32_t irq_edge_claimed;
 
     /* Fast mirror to access IRQ levels */
     uint64_t irq_levels;

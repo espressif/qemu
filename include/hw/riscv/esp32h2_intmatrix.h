@@ -44,7 +44,11 @@ typedef struct ESP32H2IntMatrixState {
 
     uint8_t irq_prio[ESP32H2_CPU_INT_COUNT + 1];
     uint8_t irq_thres;
-    uint64_t irq_enabled;
+    uint32_t irq_enabled;
+    uint32_t irq_type;
+    uint32_t irq_clear;
+    uint32_t irq_edge_pending;
+    uint32_t irq_edge_claimed;
 
     /* >64 sources, so use a two-element array */
     uint64_t irq_levels[2];

@@ -38,6 +38,9 @@
 
 static int get_output_line_level(ESP32H2IntMatrixState *s, int line)
 {
+    if (line <= 0 || line > ESP32H2_CPU_INT_COUNT) {
+        return 0;
+    }
     for (int i = 0; i < ESP32H2_INT_MATRIX_INPUTS; i++) {
         if (s->irq_map[i] == line && LEVELS_SET(s->irq_levels, i)) {
             return 1;
@@ -46,12 +49,54 @@ static int get_output_line_level(ESP32H2IntMatrixState *s, int line)
     return 0;
 }
 
-static bool line_should_assert(ESP32H2IntMatrixState *s, int line)
+static void maybe_latch_edge(ESP32H2IntMatrixState *s, int line,
+                             int old_level, int new_level)
 {
-    if (line == 0) {
+    if (line <= 0 || line > ESP32H2_CPU_INT_COUNT || old_level || !new_level) {
+        return;
+    }
+    if (BIT_SET(s->irq_type, line) && BIT_SET(s->irq_enabled, line)) {
+        s->irq_edge_pending |= BIT(line);
+    }
+}
+
+static void maybe_clear_edge(ESP32H2IntMatrixState *s, int line)
+{
+    if (line <= 0 || line > ESP32H2_CPU_INT_COUNT) {
+        return;
+    }
+    /* CLEAR_REG clears a line once claimed by the CPU, or when disabled. */
+    if (BIT_SET(s->irq_type, line) && BIT_SET(s->irq_clear, line) &&
+        (!BIT_SET(s->irq_enabled, line) || BIT_SET(s->irq_edge_claimed, line))) {
+        s->irq_edge_pending &= ~BIT(line);
+        s->irq_edge_claimed &= ~BIT(line);
+    }
+}
+
+static bool line_is_pending(ESP32H2IntMatrixState *s, int line)
+{
+    if (line <= 0 || line > ESP32H2_CPU_INT_COUNT) {
+        return false;
+    }
+    if (BIT_SET(s->irq_type, line)) {
+        return BIT_SET(s->irq_edge_pending, line) != 0;
+    }
+    return get_output_line_level(s, line) != 0;
+}
+
+static bool line_eip_active(ESP32H2IntMatrixState *s, int line)
+{
+    if (line <= 0 || line > ESP32H2_CPU_INT_COUNT) {
         return false;
     }
 
+    return BIT_SET(s->irq_enabled, line) &&
+           line_is_pending(s, line) &&
+           (s->irq_prio[line] >= s->irq_thres);
+}
+
+static bool line_should_assert(ESP32H2IntMatrixState *s, int line)
+{
     /* Like the C6, the H2 has TWO independent per-line enable gates that
      * must both be open (TRM "Enable State"):
      *   - PLIC_MXINT_ENABLE_REG (modelled by `irq_enabled`)
@@ -59,15 +104,13 @@ static bool line_should_assert(ESP32H2IntMatrixState *s, int line)
      *     `cpu->mie_enabled`, populated by guest writes through our custom
      *     mie CSR ops in target/riscv/esp_cpu.c)
      */
-    return BIT_SET(s->irq_enabled, line) &&
-           BIT_SET(s->cpu->mie_enabled, line) &&
-           get_output_line_level(s, line) != 0 &&
-           (s->irq_prio[line] >= s->irq_thres);
+    return line_eip_active(s, line) &&
+           (!s->cpu || BIT_SET(s->cpu->mie_enabled, line));
 }
 
 static void update_line(ESP32H2IntMatrixState *s, int line)
 {
-    if (line == 0) {
+    if (line <= 0 || line > ESP32H2_CPU_INT_COUNT) {
         return;
     }
 
@@ -85,6 +128,18 @@ static void refresh_all(ESP32H2IntMatrixState *s)
     }
 }
 
+static void esp32h2_intmatrix_claim(void *opaque, uint32_t line)
+{
+    ESP32H2IntMatrixState *s = ESP32H2_INTMATRIX(opaque);
+
+    if (line > 0 && line <= ESP32H2_CPU_INT_COUNT &&
+        BIT_SET(s->irq_type, line) && BIT_SET(s->irq_edge_pending, line)) {
+        s->irq_edge_claimed |= BIT(line);
+        maybe_clear_edge(s, line);
+        update_line(s, line);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /*  GPIO input handler (peripheral sources)                            */
 /* ------------------------------------------------------------------ */
@@ -96,17 +151,21 @@ static void irq_handler(void *opaque, int n, int level)
 
     level = level ? 1 : 0;
     const int former_level = LEVELS_SET(s->irq_levels, n) ? 1 : 0;
+    if (former_level == level) {
+        return;
+    }
 
+    const int line = s->irq_map[n];
+    const int old_out = get_output_line_level(s, line);
     if (level) {
         LEVELS_RAISE(s->irq_levels, n);
     } else {
         LEVELS_LOWER(s->irq_levels, n);
     }
+    const int new_out = get_output_line_level(s, line);
 
-    if (former_level != level) {
-        const int line = s->irq_map[n];
-        update_line(s, line);
-    }
+    maybe_latch_edge(s, line, old_out, new_out);
+    update_line(s, line);
 }
 
 /* ------------------------------------------------------------------ */
@@ -140,8 +199,11 @@ static void map_write(void *opaque, hwaddr addr, uint64_t value,
     if (idx < ESP32H2_INT_MATRIX_INPUTS) {
         const uint8_t old_line = s->irq_map[idx];
         const uint8_t new_line = value & 0x1f;
-        s->irq_map[idx] = new_line;
         if (old_line != new_line) {
+            const int new_prev = get_output_line_level(s, new_line);
+            s->irq_map[idx] = new_line;
+            const int new_now = get_output_line_level(s, new_line);
+            maybe_latch_edge(s, new_line, new_prev, new_now);
             update_line(s, old_line);
             update_line(s, new_line);
         }
@@ -167,17 +229,14 @@ static const MemoryRegionOps map_ops = {
 #define PLIC_THRESH_OFF   0x90
 #define PLIC_CLAIM_OFF    0x94
 
-/*
- * Compute the External Interrupt Pending bitmap on demand.  In the
- * level-triggered model there is no separate "pending" state; a bit in
- * EIP simply reflects whether the corresponding output line is currently
- * asserted (enabled, source level high, priority above threshold).
- */
+/* PLIC bitmaps mask bit 0 to 0 on H2 silicon; EIP is not gated by CPU mie. */
+#define PLIC_LINE_MASK    0xFFFFFFFEu
+
 static uint32_t compute_eip(ESP32H2IntMatrixState *s)
 {
     uint32_t eip = 0;
     for (int i = 1; i <= ESP32H2_CPU_INT_COUNT; i++) {
-        if (line_should_assert(s, i)) {
+        if (line_eip_active(s, i)) {
             eip |= BIT(i);
         }
     }
@@ -190,6 +249,10 @@ static uint64_t plic_read(void *opaque, hwaddr addr, unsigned int size)
 
     if (addr == PLIC_ENABLE_OFF) {
         return s->irq_enabled;
+    } else if (addr == PLIC_TYPE_OFF) {
+        return s->irq_type;
+    } else if (addr == PLIC_CLEAR_OFF) {
+        return s->irq_clear;
     } else if (addr == PLIC_EIP_OFF) {
         return compute_eip(s);
     } else if (addr >= PLIC_PRI_START && addr < PLIC_PRI_END) {
@@ -209,10 +272,40 @@ static void plic_write(void *opaque, hwaddr addr, uint64_t value,
     ESP32H2IntMatrixState *s = ESP32H2_INTMATRIX(opaque);
 
     if (addr == PLIC_ENABLE_OFF) {
-        const uint64_t prev = s->irq_enabled;
-        s->irq_enabled = value;
-        for (int i = 0; i <= ESP32H2_CPU_INT_COUNT; i++) {
-            if ((value & BIT(i)) != (prev & BIT(i))) {
+        const uint32_t prev = s->irq_enabled;
+        s->irq_enabled = (uint32_t)value & PLIC_LINE_MASK;
+        for (int i = 1; i <= ESP32H2_CPU_INT_COUNT; i++) {
+            if ((s->irq_enabled & BIT(i)) != (prev & BIT(i))) {
+                if (!BIT_SET(s->irq_enabled, i)) {
+                    maybe_clear_edge(s, i);
+                }
+                update_line(s, i);
+            }
+        }
+    } else if (addr == PLIC_TYPE_OFF) {
+        const uint32_t prev = s->irq_type;
+        s->irq_type = (uint32_t)value & PLIC_LINE_MASK;
+        for (int i = 1; i <= ESP32H2_CPU_INT_COUNT; i++) {
+            const bool was_edge = BIT_SET(prev, i) != 0;
+            const bool now_edge = BIT_SET(s->irq_type, i) != 0;
+            if (was_edge == now_edge) {
+                continue;
+            }
+            s->irq_edge_claimed &= ~BIT(i);
+            if (!was_edge && now_edge &&
+                BIT_SET(s->irq_enabled, i) &&
+                get_output_line_level(s, i) != 0) {
+                s->irq_edge_pending |= BIT(i);
+            } else {
+                s->irq_edge_pending &= ~BIT(i);
+            }
+            update_line(s, i);
+        }
+    } else if (addr == PLIC_CLEAR_OFF) {
+        s->irq_clear = (uint32_t)value & PLIC_LINE_MASK;
+        for (int i = 1; i <= ESP32H2_CPU_INT_COUNT; i++) {
+            if (BIT_SET(s->irq_clear, i)) {
+                maybe_clear_edge(s, i);
                 update_line(s, i);
             }
         }
@@ -263,6 +356,10 @@ static void esp32h2_intmatrix_reset_hold(Object *obj, ResetType type)
     s->irq_levels[0] = 0;
     s->irq_levels[1] = 0;
     s->irq_enabled = 0;
+    s->irq_type = 0;
+    s->irq_clear = 0;
+    s->irq_edge_pending = 0;
+    s->irq_edge_claimed = 0;
     for (int i = 0; i <= ESP32H2_CPU_INT_COUNT; i++) {
         qemu_irq_lower(s->out_irqs[i]);
     }
@@ -282,6 +379,7 @@ static void esp32h2_intmatrix_realize(DeviceState *dev, Error **errp)
     ESP32H2IntMatrixState *s = ESP32H2_INTMATRIX(dev);
     if (s->cpu) {
         esp_cpu_set_mie_changed_cb(s->cpu, esp32h2_intmatrix_mie_changed, s);
+        esp_cpu_set_intc_claim_cb(s->cpu, esp32h2_intmatrix_claim, s);
     }
     esp32h2_intmatrix_reset_hold(OBJECT(dev), RESET_TYPE_COLD);
 }

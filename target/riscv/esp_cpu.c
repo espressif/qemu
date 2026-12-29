@@ -637,6 +637,14 @@ void esp_cpu_set_clic_shv_ack_cb(EspRISCVCPU *cpu,
     cpu->clic_shv_ack_opaque = opaque;
 }
 
+void esp_cpu_set_intc_claim_cb(EspRISCVCPU *cpu,
+                               void (*cb)(void *opaque, uint32_t line),
+                               void *opaque)
+{
+    cpu->intc_claim_cb = cb;
+    cpu->intc_claim_opaque = opaque;
+}
+
 
 static int esp_cpu_clic_line_mode(EspRISCVCPU *cpu, uint32_t line)
 {
@@ -938,6 +946,9 @@ static bool esp_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
                     env->pc = (env->mtvec >> 6) << 6;
                 }
             } else {
+                if (cpu->intc_claim_cb) {
+                    cpu->intc_claim_cb(cpu->intc_claim_opaque, m_cause);
+                }
                 target_ulong base = env->mtvec >> 2 << 2;
                 env->pc = base + (mode == 1 ? 4 * m_cause : 0);
             }
@@ -1051,6 +1062,11 @@ static void esp_cpu_reset(void *opaque)
         qemu_irq_lower(cpu->parent_s_irq);
     }
     cpu_reset(CPU(cpu));
+    /* Preload mie on mie_as_bitmap SoCs across resets, including under qtest
+     * where TCG does not run to enable ext_zicsr. */
+    if (cpu->mie_as_bitmap) {
+        esp_cpu_mie_csr_write(&cpu->parent_obj.env, CSR_MIE, 0xFFFFFFFFu);
+    }
 }
 
 static void esp_cpu_realize(DeviceState *dev, Error **errp)
