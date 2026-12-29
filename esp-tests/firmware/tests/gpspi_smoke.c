@@ -12,6 +12,7 @@ idf-build-file:
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
+#include "soc/soc_caps.h"
 #include "soc/spi_pins.h"
 #include "unity.h"
 
@@ -101,7 +102,8 @@ static void test_gpspi_spi2_and_spi3_master(void)
     spi_device_handle_t dev2 = NULL;
     TEST_ESP_OK(spi_bus_add_device(SPI2_HOST, &dev2_cfg, &dev2));
 
-    /* Also bring up SPI3 concurrently on AXI GDMA */
+#if SOC_SPI_PERIPH_NUM > 2
+    /* Also bring up SPI3 concurrently on GDMA */
     spi_bus_config_t bus3 = {
         .mosi_io_num = 1,
         .miso_io_num = 2,
@@ -122,10 +124,13 @@ static void test_gpspi_spi2_and_spi3_master(void)
     };
     spi_device_handle_t dev3 = NULL;
     TEST_ESP_OK(spi_bus_add_device(SPI3_HOST, &dev3_cfg, &dev3));
+#endif
 
-    /* 1. Polling RDID on both SPI2 and SPI3 */
+    /* 1. Polling RDID on SPI2 (and SPI3 where present) */
     TEST_ASSERT_EQUAL_HEX32(0x1640C8, flash_rdid(dev2));
+#if SOC_SPI_PERIPH_NUM > 2
     TEST_ASSERT_EQUAL_HEX32(0x1640C8, flash_rdid(dev3));
+#endif
 
     /* 2. Interrupt-driven GDMA QSPI write (0x32) + QIO read (0xEB) on SPI2 */
     flash_enable_quad(dev2);
@@ -226,6 +231,7 @@ static void test_gpspi_spi2_and_spi3_master(void)
     }
     free(big_rx);
 
+#if SOC_SPI_PERIPH_NUM > 2
     /* 5. Concurrent SPI3 GDMA page program + read */
     for (int i = 0; i < 256; i++) {
         tx_page[i] = (uint8_t)((255 - i) ^ 0xA5);
@@ -262,11 +268,14 @@ static void test_gpspi_spi2_and_spi3_master(void)
     };
     TEST_ESP_OK(spi_device_transmit(dev3, &rd3.base));
     TEST_ASSERT_EQUAL_UINT8_ARRAY(tx_page, rx_page, 256);
+#endif
 
     free(tx_page);
     free(rx_page);
+#if SOC_SPI_PERIPH_NUM > 2
     TEST_ESP_OK(spi_bus_remove_device(dev3));
     TEST_ESP_OK(spi_bus_free(SPI3_HOST));
+#endif
     TEST_ESP_OK(spi_bus_remove_device(dev2));
     TEST_ESP_OK(spi_bus_free(SPI2_HOST));
 }

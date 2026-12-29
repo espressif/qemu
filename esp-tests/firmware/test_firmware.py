@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from harness.capabilities import eval_requires
 from harness.local_server import LocalHttpServer
 
 TESTS_DIR = Path(__file__).resolve().parent / "tests"
@@ -81,26 +82,28 @@ def test_sdmmc_smoke(chip, run_firmware, tmp_path: Path):
     assert len(dut.testsuite.testcases) == 1
 
 
-@pytest.mark.requires("SOC_GPSPI_SUPPORTED == 1 and SOC_AXI_GDMA_SUPPORTED == 1")
+@pytest.mark.requires("SOC_GPSPI_SUPPORTED == 1 and SOC_GDMA_SUPPORTED == 1")
 def test_gpspi_smoke(chip, run_firmware, tmp_path: Path):
     size = 4 * 1024 * 1024
     spi2_img = tmp_path / f"{chip.name}_spi2.bin"
-    spi3_img = tmp_path / f"{chip.name}_spi3.bin"
     data = bytearray(b"\xff" * size)
     for i in range(40 * 1024):
         data[i] = (i * 37 + 0x11) & 0xFF
     spi2_img.write_bytes(data)
-    spi3_img.write_bytes(b"\xff" * size)
 
-    dut = run_firmware(
-        "gpspi_smoke",
-        extra_args=(
-            "-drive", f"id=gpspi2,file={spi2_img},if=none,format=raw",
-            "-device", "gd25q32,bus=spi2,cs=0,drive=gpspi2",
+    extra_args: list[str] = [
+        "-drive", f"id=gpspi2,file={spi2_img},if=none,format=raw",
+        "-device", "gd25q32,bus=spi2,cs=0,drive=gpspi2",
+    ]
+    if eval_requires("SOC_SPI_PERIPH_NUM > 2", chip.name):
+        spi3_img = tmp_path / f"{chip.name}_spi3.bin"
+        spi3_img.write_bytes(b"\xff" * size)
+        extra_args.extend([
             "-drive", f"id=gpspi3,file={spi3_img},if=none,format=raw",
             "-device", "gd25q32,bus=spi3,cs=0,drive=gpspi3",
-        ),
-    )
+        ])
+
+    dut = run_firmware("gpspi_smoke", extra_args=tuple(extra_args))
     dut.expect_unity_test_output(timeout=90)
     assert len(dut.testsuite.testcases) == 1
 

@@ -1,6 +1,6 @@
 /*
- * QTests for GP-SPI (SPI2 / SPI3) with QSPI, AXI GDMA, SCT, and interrupts on
- * ESP32-P4 and ESP32-S31.
+ * QTests for GP-SPI (SPI2 / SPI3) with QSPI, GDMA, SCT, and interrupts across
+ * all Espressif RISC-V and Xtensa SoCs using esp.gpspi.
  *
  * Copyright (c) 2026 Espressif Systems (Shanghai) Co. Ltd.
  *
@@ -32,7 +32,7 @@
 #define FLASH_CMD_DIOR          0xBB
 #define FLASH_CMD_QIOR          0xEB
 
-/* AXI GDMA register layout (identical on ESP32-P4 and ESP32-S31) */
+/* AXI GDMA register layout (ESP32-P4, ESP32-S31) */
 #define AXI_GDMA_CHAN_SIZE      0x68
 #define AXI_GDMA_OUT_START      (3 * AXI_GDMA_CHAN_SIZE)
 #define AXI_GDMA_INT_RAW_OFF    0x00
@@ -45,8 +45,27 @@
 
 #define AXI_GDMA_IN_START_BIT   BIT(2)
 #define AXI_GDMA_OUT_START_BIT  BIT(1)
-#define AXI_GDMA_PERI_SPI2      1
-#define AXI_GDMA_PERI_SPI3      2
+
+/* AHB GDMA v2 register layouts (C5/C61 global link_addr, H4 per-channel) */
+#define AHB_GDMA_INT_SIZE       0x10
+#define AHB_GDMA_C5_OUT_INT     0x30
+#define AHB_GDMA_C5_CHAN_START  0x70
+#define AHB_GDMA_C5_CHAN_SIZE   0xC0
+#define AHB_GDMA_C5_OUT_OFF     0x60
+#define AHB_GDMA_C5_IN_LINK_A   0x3AC
+#define AHB_GDMA_C5_OUT_LINK_A  0x3B8
+
+#define AHB_GDMA_H4_OUT_INT     0x50
+#define AHB_GDMA_H4_CHAN_START  0x100
+#define AHB_GDMA_H4_CHAN_SIZE   0x100
+#define AHB_GDMA_H4_OUT_OFF     0x80
+
+/* GDMA v1 register layouts (C3, C6, H2, S3) */
+#define GDMA_V1_CHAN_START      0x70
+#define GDMA_V1_CHAN_SIZE       0xC0
+#define GDMA_V1_OUT_OFF         0x60
+#define GDMA_V1_IN_START_BIT    BIT(22)
+#define GDMA_V1_OUT_START_BIT   BIT(21)
 
 #define DESC_OWNER              BIT(31)
 #define DESC_EOF                BIT(30)
@@ -54,21 +73,41 @@
     (DESC_OWNER | ((eof) ? DESC_EOF : 0) | (((len) & 0xFFFU) << 12) | \
      ((sz) & 0xFFFU))
 
+typedef enum {
+    GPSPI_GDMA_AXI,
+    GPSPI_GDMA_AHB_V2_GLOBAL,
+    GPSPI_GDMA_AHB_V2_CHAN,
+    GPSPI_GDMA_C3_V1,
+    GPSPI_GDMA_C6_V1,
+    GPSPI_GDMA_S3_V1,
+} GpspiGdmaKind;
+
+typedef enum {
+    GPSPI_IRQ_CLIC,
+    GPSPI_IRQ_STATUS,
+} GpspiIrqKind;
+
 typedef struct GpspiChip {
     const char *machine;
     uint32_t spi2_base;
     uint32_t spi3_base;
-    uint32_t axi_gdma_base;
+    uint32_t gdma_base;
+    GpspiGdmaKind gdma_kind;
+    uint32_t spi2_peri;
+    uint32_t spi3_peri;
     uint32_t ram_base;
     uint32_t intmtx_base;
+    GpspiIrqKind irq_kind;
     uint32_t clic_base;
-    uint32_t clkrst_base;
+    uint32_t int_status_off;
+    uint32_t rst_base;
     uint32_t spi2_rst_reg;
     uint32_t spi2_rst_bit;
     uint32_t spi3_rst_reg;
     uint32_t spi3_rst_bit;
     int spi2_irq;
     int spi3_irq;
+    bool c3_layout;
     uint32_t date;
 } GpspiChip;
 
@@ -77,11 +116,15 @@ static const GpspiChip gpspi_chips[] = {
         .machine = "esp32p4",
         .spi2_base = 0x500D0000,
         .spi3_base = 0x500D1000,
-        .axi_gdma_base = 0x5008A000,
+        .gdma_base = 0x5008A000,
+        .gdma_kind = GPSPI_GDMA_AXI,
+        .spi2_peri = 1,
+        .spi3_peri = 2,
         .ram_base = 0x4FF20000,
         .intmtx_base = 0x500D6000,
+        .irq_kind = GPSPI_IRQ_CLIC,
         .clic_base = 0x20800000,
-        .clkrst_base = 0x500E6000,
+        .rst_base = 0x500E6000,
         .spi2_rst_reg = 0x0C8,
         .spi2_rst_bit = BIT(7),
         .spi3_rst_reg = 0x0C8,
@@ -94,11 +137,15 @@ static const GpspiChip gpspi_chips[] = {
         .machine = "esp32s31",
         .spi2_base = 0x2038F000,
         .spi3_base = 0x20390000,
-        .axi_gdma_base = 0x20348000,
+        .gdma_base = 0x20348000,
+        .gdma_kind = GPSPI_GDMA_AXI,
+        .spi2_peri = 1,
+        .spi3_peri = 2,
         .ram_base = 0x2F020000,
         .intmtx_base = 0x20585000,
+        .irq_kind = GPSPI_IRQ_CLIC,
         .clic_base = 0x10800000,
-        .clkrst_base = 0x20587000,
+        .rst_base = 0x20587000,
         .spi2_rst_reg = 0x06C,
         .spi2_rst_bit = BIT(2),
         .spi3_rst_reg = 0x070,
@@ -106,6 +153,129 @@ static const GpspiChip gpspi_chips[] = {
         .spi2_irq = 4,
         .spi3_irq = 5,
         .date = ESP_GPSPI_S31_DATE,
+    },
+    {
+        .machine = "esp32c3",
+        .spi2_base = 0x60024000,
+        .gdma_base = 0x6003F000,
+        .gdma_kind = GPSPI_GDMA_C3_V1,
+        .spi2_peri = 0,
+        .ram_base = 0x3FC90000,
+        .intmtx_base = 0x600C2000,
+        .irq_kind = GPSPI_IRQ_STATUS,
+        .int_status_off = 0x0F8,
+        .rst_base = 0x600C0000,
+        .spi2_rst_reg = 0x018,
+        .spi2_rst_bit = BIT(6),
+        .spi2_irq = 19,
+        .c3_layout = true,
+        .date = ESP_GPSPI_C3_DATE,
+    },
+    {
+        .machine = "esp32c5",
+        .spi2_base = 0x60081000,
+        .gdma_base = 0x60080000,
+        .gdma_kind = GPSPI_GDMA_AHB_V2_GLOBAL,
+        .spi2_peri = 1,
+        .ram_base = 0x40810000,
+        .intmtx_base = 0x60010000,
+        .irq_kind = GPSPI_IRQ_CLIC,
+        .clic_base = 0x20800000,
+        .rst_base = 0x60096000,
+        .spi2_rst_reg = 0x0C4,
+        .spi2_rst_bit = BIT(1),
+        .spi2_irq = 77,
+        .date = ESP_GPSPI_S31_DATE,
+    },
+    {
+        .machine = "esp32c6",
+        .spi2_base = 0x60081000,
+        .gdma_base = 0x60080000,
+        .gdma_kind = GPSPI_GDMA_C6_V1,
+        .spi2_peri = 0,
+        .ram_base = 0x40810000,
+        .intmtx_base = 0x60010000,
+        .irq_kind = GPSPI_IRQ_STATUS,
+        .int_status_off = 0x134,
+        .rst_base = 0x60096000,
+        .spi2_rst_reg = 0x0C0,
+        .spi2_rst_bit = BIT(1),
+        .spi2_irq = 72,
+        .date = ESP_GPSPI_C6_DATE,
+    },
+    {
+        .machine = "esp32c61",
+        .spi2_base = 0x60081000,
+        .gdma_base = 0x60080000,
+        .gdma_kind = GPSPI_GDMA_AHB_V2_GLOBAL,
+        .spi2_peri = 1,
+        .ram_base = 0x40810000,
+        .intmtx_base = 0x60010000,
+        .irq_kind = GPSPI_IRQ_CLIC,
+        .clic_base = 0x20800000,
+        .rst_base = 0x60096000,
+        .spi2_rst_reg = 0x094,
+        .spi2_rst_bit = BIT(1),
+        .spi2_irq = 62,
+        .date = ESP_GPSPI_S31_DATE,
+    },
+    {
+        .machine = "esp32h2",
+        .spi2_base = 0x60081000,
+        .gdma_base = 0x60080000,
+        .gdma_kind = GPSPI_GDMA_C6_V1,
+        .spi2_peri = 0,
+        .ram_base = 0x40810000,
+        .intmtx_base = 0x60010000,
+        .irq_kind = GPSPI_IRQ_STATUS,
+        .int_status_off = 0x104,
+        .rst_base = 0x60096000,
+        .spi2_rst_reg = 0x0BC,
+        .spi2_rst_bit = BIT(1),
+        .spi2_irq = 59,
+        .date = ESP_GPSPI_C6_DATE,
+    },
+    {
+        .machine = "esp32h4",
+        .spi2_base = 0x60010000,
+        .spi3_base = 0x60011000,
+        .gdma_base = 0x6001F000,
+        .gdma_kind = GPSPI_GDMA_AHB_V2_CHAN,
+        .spi2_peri = 1,
+        .spi3_peri = 0,
+        .ram_base = 0x40820000,
+        .intmtx_base = 0x6009A000,
+        .irq_kind = GPSPI_IRQ_CLIC,
+        .clic_base = 0x20800000,
+        .rst_base = 0x60094000,
+        .spi2_rst_reg = 0x0C4,
+        .spi2_rst_bit = BIT(1),
+        .spi3_rst_reg = 0x19C,
+        .spi3_rst_bit = BIT(1),
+        .spi2_irq = 91,
+        .spi3_irq = 92,
+        .date = ESP_GPSPI_S31_DATE,
+    },
+    {
+        .machine = "esp32s3",
+        .spi2_base = 0x60024000,
+        .spi3_base = 0x60025000,
+        .gdma_base = 0x6003F000,
+        .gdma_kind = GPSPI_GDMA_S3_V1,
+        .spi2_peri = 0,
+        .spi3_peri = 1,
+        .ram_base = 0x3FC90000,
+        .intmtx_base = 0x600C2000,
+        .irq_kind = GPSPI_IRQ_STATUS,
+        .int_status_off = 0x18C,
+        .rst_base = 0x600C0000,
+        .spi2_rst_reg = 0x020,
+        .spi2_rst_bit = BIT(6),
+        .spi3_rst_reg = 0x020,
+        .spi3_rst_bit = BIT(16),
+        .spi2_irq = 21,
+        .spi3_irq = 22,
+        .date = ESP_GPSPI_S3_DATE,
     },
 };
 
@@ -192,37 +362,193 @@ static void gpspi_flash_enable_quad(QTestState *qts, uint32_t base, int cs)
     gpspi_exec(qts, base);
 }
 
-static void axi_gdma_write_desc(QTestState *qts, uint32_t addr, uint32_t cfg,
-                                uint32_t buf, uint32_t next)
+static void gdma_write_desc(QTestState *qts, uint32_t addr, uint32_t cfg,
+                            uint32_t buf, uint32_t next)
 {
     qtest_writel(qts, addr, cfg);
     qtest_writel(qts, addr + 4, buf);
     qtest_writel(qts, addr + 8, next);
 }
 
-static void axi_gdma_start_out(QTestState *qts, uint32_t gdma_base,
-                               uint32_t chan, uint32_t peri, uint32_t desc)
+static void gdma_start_out(QTestState *qts, const GpspiChip *c,
+                           uint32_t chan, uint32_t peri, uint32_t desc)
 {
-    const uint32_t base = gdma_base + AXI_GDMA_OUT_START +
-                          chan * AXI_GDMA_CHAN_SIZE;
-    esp_reg_writel(qts, base, AXI_GDMA_INT_CLR_OFF, UINT32_MAX);
-    esp_reg_writel(qts, base, AXI_GDMA_CONF0_OFF, BIT(0));
-    esp_reg_writel(qts, base, AXI_GDMA_CONF0_OFF, BIT(2)); /* AUTO_WRBACK */
-    esp_reg_writel(qts, base, AXI_GDMA_PERI_SEL_OFF, peri);
-    esp_reg_writel(qts, base, AXI_GDMA_LINK2_OFF, desc);
-    esp_reg_writel(qts, base, AXI_GDMA_LINK1_OFF, AXI_GDMA_OUT_START_BIT);
+    uint32_t ch_base;
+
+    switch (c->gdma_kind) {
+    case GPSPI_GDMA_AXI:
+        ch_base = c->gdma_base + AXI_GDMA_OUT_START + chan * AXI_GDMA_CHAN_SIZE;
+        esp_reg_writel(qts, ch_base, AXI_GDMA_INT_CLR_OFF, UINT32_MAX);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_CONF0_OFF, BIT(0));
+        esp_reg_writel(qts, ch_base, AXI_GDMA_CONF0_OFF, BIT(2)); /* AUTO_WRBACK */
+        esp_reg_writel(qts, ch_base, AXI_GDMA_PERI_SEL_OFF, peri);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_LINK2_OFF, desc);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_LINK1_OFF, AXI_GDMA_OUT_START_BIT);
+        break;
+    case GPSPI_GDMA_AHB_V2_GLOBAL:
+        esp_reg_writel(qts, c->gdma_base,
+                       AHB_GDMA_C5_OUT_INT + chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + AHB_GDMA_C5_CHAN_START +
+                  chan * AHB_GDMA_C5_CHAN_SIZE + AHB_GDMA_C5_OUT_OFF;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, BIT(2)); /* AUTO_WRBACK */
+        esp_reg_writel(qts, ch_base, 0x30, peri);
+        esp_reg_writel(qts, c->gdma_base, AHB_GDMA_C5_OUT_LINK_A + chan * 4,
+                       desc);
+        esp_reg_writel(qts, ch_base, 0x10, AXI_GDMA_OUT_START_BIT);
+        break;
+    case GPSPI_GDMA_AHB_V2_CHAN:
+        esp_reg_writel(qts, c->gdma_base,
+                       AHB_GDMA_H4_OUT_INT + chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + AHB_GDMA_H4_CHAN_START +
+                  chan * AHB_GDMA_H4_CHAN_SIZE + AHB_GDMA_H4_OUT_OFF;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, BIT(2)); /* AUTO_WRBACK */
+        esp_reg_writel(qts, ch_base, 0x38, peri);
+        esp_reg_writel(qts, ch_base, 0x14, desc);
+        esp_reg_writel(qts, ch_base, 0x10, AXI_GDMA_OUT_START_BIT);
+        break;
+    case GPSPI_GDMA_C3_V1:
+        esp_reg_writel(qts, c->gdma_base, chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + GDMA_V1_CHAN_START +
+                  chan * GDMA_V1_CHAN_SIZE + GDMA_V1_OUT_OFF;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, BIT(2)); /* AUTO_WRBACK */
+        esp_reg_writel(qts, ch_base, 0x30, peri);
+        esp_reg_writel(qts, ch_base, 0x10,
+                       (desc & 0xFFFFFU) | GDMA_V1_OUT_START_BIT);
+        break;
+    case GPSPI_GDMA_C6_V1:
+        esp_reg_writel(qts, c->gdma_base,
+                       AHB_GDMA_C5_OUT_INT + chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + GDMA_V1_CHAN_START +
+                  chan * GDMA_V1_CHAN_SIZE + GDMA_V1_OUT_OFF;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, BIT(2)); /* AUTO_WRBACK */
+        esp_reg_writel(qts, ch_base, 0x30, peri);
+        esp_reg_writel(qts, ch_base, 0x10,
+                       (desc & 0xFFFFFU) | GDMA_V1_OUT_START_BIT);
+        break;
+    case GPSPI_GDMA_S3_V1:
+        ch_base = c->gdma_base + chan * GDMA_V1_CHAN_SIZE + GDMA_V1_OUT_OFF;
+        esp_reg_writel(qts, ch_base, 0x14, UINT32_MAX);
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, BIT(2)); /* AUTO_WRBACK */
+        esp_reg_writel(qts, ch_base, 0x48, peri);
+        esp_reg_writel(qts, ch_base, 0x20,
+                       (desc & 0xFFFFFU) | GDMA_V1_OUT_START_BIT);
+        break;
+    }
 }
 
-static void axi_gdma_start_in(QTestState *qts, uint32_t gdma_base,
-                              uint32_t chan, uint32_t peri, uint32_t desc)
+static void gdma_start_in(QTestState *qts, const GpspiChip *c,
+                          uint32_t chan, uint32_t peri, uint32_t desc)
 {
-    const uint32_t base = gdma_base + chan * AXI_GDMA_CHAN_SIZE;
-    esp_reg_writel(qts, base, AXI_GDMA_INT_CLR_OFF, UINT32_MAX);
-    esp_reg_writel(qts, base, AXI_GDMA_CONF0_OFF, BIT(0));
-    esp_reg_writel(qts, base, AXI_GDMA_CONF0_OFF, 0);
-    esp_reg_writel(qts, base, AXI_GDMA_PERI_SEL_OFF, peri);
-    esp_reg_writel(qts, base, AXI_GDMA_LINK2_OFF, desc);
-    esp_reg_writel(qts, base, AXI_GDMA_LINK1_OFF, AXI_GDMA_IN_START_BIT);
+    uint32_t ch_base;
+
+    switch (c->gdma_kind) {
+    case GPSPI_GDMA_AXI:
+        ch_base = c->gdma_base + chan * AXI_GDMA_CHAN_SIZE;
+        esp_reg_writel(qts, ch_base, AXI_GDMA_INT_CLR_OFF, UINT32_MAX);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_CONF0_OFF, BIT(0));
+        esp_reg_writel(qts, ch_base, AXI_GDMA_CONF0_OFF, 0);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_PERI_SEL_OFF, peri);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_LINK2_OFF, desc);
+        esp_reg_writel(qts, ch_base, AXI_GDMA_LINK1_OFF, AXI_GDMA_IN_START_BIT);
+        break;
+    case GPSPI_GDMA_AHB_V2_GLOBAL:
+        esp_reg_writel(qts, c->gdma_base, chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + AHB_GDMA_C5_CHAN_START +
+                  chan * AHB_GDMA_C5_CHAN_SIZE;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, 0);
+        esp_reg_writel(qts, ch_base, 0x30, peri);
+        esp_reg_writel(qts, c->gdma_base, AHB_GDMA_C5_IN_LINK_A + chan * 4,
+                       desc);
+        esp_reg_writel(qts, ch_base, 0x10, AXI_GDMA_IN_START_BIT);
+        break;
+    case GPSPI_GDMA_AHB_V2_CHAN:
+        esp_reg_writel(qts, c->gdma_base, chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + AHB_GDMA_H4_CHAN_START +
+                  chan * AHB_GDMA_H4_CHAN_SIZE;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, 0);
+        esp_reg_writel(qts, ch_base, 0x38, peri);
+        esp_reg_writel(qts, ch_base, 0x14, desc);
+        esp_reg_writel(qts, ch_base, 0x10, AXI_GDMA_IN_START_BIT);
+        break;
+    case GPSPI_GDMA_C3_V1:
+    case GPSPI_GDMA_C6_V1:
+        esp_reg_writel(qts, c->gdma_base, chan * AHB_GDMA_INT_SIZE + 0x0C,
+                       UINT32_MAX);
+        ch_base = c->gdma_base + GDMA_V1_CHAN_START + chan * GDMA_V1_CHAN_SIZE;
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, 0);
+        esp_reg_writel(qts, ch_base, 0x30, peri);
+        esp_reg_writel(qts, ch_base, 0x10,
+                       (desc & 0xFFFFFU) | GDMA_V1_IN_START_BIT);
+        break;
+    case GPSPI_GDMA_S3_V1:
+        ch_base = c->gdma_base + chan * GDMA_V1_CHAN_SIZE;
+        esp_reg_writel(qts, ch_base, 0x14, UINT32_MAX);
+        esp_reg_writel(qts, ch_base, 0x00, BIT(0));
+        esp_reg_writel(qts, ch_base, 0x00, 0);
+        esp_reg_writel(qts, ch_base, 0x48, peri);
+        esp_reg_writel(qts, ch_base, 0x20,
+                       (desc & 0xFFFFFU) | GDMA_V1_IN_START_BIT);
+        break;
+    }
+}
+
+static uint32_t gdma_out_suc_eof(QTestState *qts, const GpspiChip *c,
+                                 uint32_t chan)
+{
+    switch (c->gdma_kind) {
+    case GPSPI_GDMA_AXI:
+        return esp_reg_readl(qts, c->gdma_base + AXI_GDMA_OUT_START +
+                             chan * AXI_GDMA_CHAN_SIZE, AXI_GDMA_SUC_EOF_OFF);
+    case GPSPI_GDMA_AHB_V2_GLOBAL:
+        return esp_reg_readl(qts, c->gdma_base + AHB_GDMA_C5_CHAN_START +
+                             chan * AHB_GDMA_C5_CHAN_SIZE + AHB_GDMA_C5_OUT_OFF,
+                             0x18);
+    case GPSPI_GDMA_AHB_V2_CHAN:
+        return esp_reg_readl(qts, c->gdma_base + AHB_GDMA_H4_CHAN_START +
+                             chan * AHB_GDMA_H4_CHAN_SIZE + AHB_GDMA_H4_OUT_OFF,
+                             0x1C);
+    case GPSPI_GDMA_C3_V1:
+    case GPSPI_GDMA_C6_V1:
+        return esp_reg_readl(qts, c->gdma_base + GDMA_V1_CHAN_START +
+                             chan * GDMA_V1_CHAN_SIZE + GDMA_V1_OUT_OFF, 0x18);
+    case GPSPI_GDMA_S3_V1:
+        return esp_reg_readl(qts, c->gdma_base + chan * GDMA_V1_CHAN_SIZE +
+                             GDMA_V1_OUT_OFF, 0x28);
+    }
+    g_assert_not_reached();
+}
+
+static uint32_t gdma_in_int_raw(QTestState *qts, const GpspiChip *c,
+                                uint32_t chan)
+{
+    switch (c->gdma_kind) {
+    case GPSPI_GDMA_AXI:
+        return esp_reg_readl(qts, c->gdma_base + chan * AXI_GDMA_CHAN_SIZE,
+                             AXI_GDMA_INT_RAW_OFF);
+    case GPSPI_GDMA_AHB_V2_GLOBAL:
+    case GPSPI_GDMA_AHB_V2_CHAN:
+    case GPSPI_GDMA_C3_V1:
+    case GPSPI_GDMA_C6_V1:
+        return esp_reg_readl(qts, c->gdma_base, chan * AHB_GDMA_INT_SIZE);
+    case GPSPI_GDMA_S3_V1:
+        return esp_reg_readl(qts, c->gdma_base + chan * GDMA_V1_CHAN_SIZE,
+                             0x08);
+    }
+    g_assert_not_reached();
 }
 
 static void test_gpspi_cpu_and_cs(const void *data)
@@ -230,31 +556,50 @@ static void test_gpspi_cpu_and_cs(const void *data)
     const GpspiChip *c = data;
     g_autofree char *img2_cs0 = create_pattern_flash(4 * MiB, 0x11);
     g_autofree char *img2_cs1 = create_pattern_flash(2 * MiB, 0x22);
-    g_autofree char *img3_cs0 = create_pattern_flash(4 * MiB, 0x33);
+    g_autofree char *img3_cs0 = c->spi3_base
+        ? create_pattern_flash(4 * MiB, 0x33) : NULL;
+    QTestState *qts;
 
-    QTestState *qts = qtest_initf(
-        "-machine %s "
-        "-drive id=f20,file=%s,if=none,format=raw "
-        "-device gd25q32,bus=spi2,cs=0,drive=f20 "
-        "-drive id=f21,file=%s,if=none,format=raw "
-        "-device w25x16,bus=spi2,cs=1,drive=f21 "
-        "-drive id=f30,file=%s,if=none,format=raw "
-        "-device gd25q32,bus=spi3,cs=0,drive=f30",
-        c->machine, img2_cs0, img2_cs1, img3_cs0);
+    if (c->spi3_base) {
+        qts = qtest_initf(
+            "-machine %s "
+            "-drive id=f20,file=%s,if=none,format=raw "
+            "-device gd25q32,bus=spi2,cs=0,drive=f20 "
+            "-drive id=f21,file=%s,if=none,format=raw "
+            "-device w25x16,bus=spi2,cs=1,drive=f21 "
+            "-drive id=f30,file=%s,if=none,format=raw "
+            "-device gd25q32,bus=spi3,cs=0,drive=f30",
+            c->machine, img2_cs0, img2_cs1, img3_cs0);
+    } else {
+        qts = qtest_initf(
+            "-machine %s "
+            "-drive id=f20,file=%s,if=none,format=raw "
+            "-device gd25q32,bus=spi2,cs=0,drive=f20 "
+            "-drive id=f21,file=%s,if=none,format=raw "
+            "-device w25x16,bus=spi2,cs=1,drive=f21",
+            c->machine, img2_cs0, img2_cs1);
+    }
     g_unlink(img2_cs0);
     g_unlink(img2_cs1);
-    g_unlink(img3_cs0);
+    if (img3_cs0) {
+        g_unlink(img3_cs0);
+    }
 
-    /* Verify SPI_DATE register on SPI2 and SPI3 */
+    /* Verify SPI_DATE register on SPI2 (and SPI3 where present) */
     g_assert_cmphex(esp_reg_readl(qts, c->spi2_base, A_GPSPI_DATE), ==,
                     c->date);
-    g_assert_cmphex(esp_reg_readl(qts, c->spi3_base, A_GPSPI_DATE), ==,
-                    c->date);
+    if (c->spi3_base) {
+        g_assert_cmphex(esp_reg_readl(qts, c->spi3_base, A_GPSPI_DATE), ==,
+                        c->date);
+    }
 
     /* Independent CS lines on SPI2 and separate bus on SPI3 */
     g_assert_cmphex(gpspi_read_jedec_id(qts, c->spi2_base, 0), ==, 0x1640C8);
     g_assert_cmphex(gpspi_read_jedec_id(qts, c->spi2_base, 1), ==, 0x1530EF);
-    g_assert_cmphex(gpspi_read_jedec_id(qts, c->spi3_base, 0), ==, 0x1640C8);
+    if (c->spi3_base) {
+        g_assert_cmphex(gpspi_read_jedec_id(qts, c->spi3_base, 0), ==,
+                        0x1640C8);
+    }
 
     /* Page program 16 bytes at 0x004000 (erased 0xFF area) on SPI2 CS0 */
     const uint32_t prog_addr = 0x004000;
@@ -339,11 +684,15 @@ static void test_gpspi_cpu_and_cs(const void *data)
                     0x1640C8);
 
     /* Verify LSB-first bit reversal on TX command and RX data */
+    const uint32_t lsb_ctrl = c->c3_layout
+        ? (R_GPSPI_CTRL_D_POL_MASK |
+           R_GPSPI_CTRL_C3_WR_BIT_ORDER_MASK |
+           R_GPSPI_CTRL_C3_RD_BIT_ORDER_MASK)
+        : (R_GPSPI_CTRL_D_POL_MASK |
+           FIELD_DP32(0, GPSPI_CTRL, WR_BIT_ORDER, 1) |
+           FIELD_DP32(0, GPSPI_CTRL, RD_BIT_ORDER, 1));
     gpspi_select_cs(qts, c->spi2_base, 0, false);
-    esp_reg_writel(qts, c->spi2_base, A_GPSPI_CTRL,
-                   R_GPSPI_CTRL_D_POL_MASK |
-                   FIELD_DP32(0, GPSPI_CTRL, WR_BIT_ORDER, 1) |
-                   FIELD_DP32(0, GPSPI_CTRL, RD_BIT_ORDER, 1));
+    esp_reg_writel(qts, c->spi2_base, A_GPSPI_CTRL, lsb_ctrl);
     esp_reg_writel(qts, c->spi2_base, A_GPSPI_USER,
                    R_GPSPI_USER_USR_COMMAND_MASK | R_GPSPI_USER_USR_MISO_MASK);
     esp_reg_writel(qts, c->spi2_base, A_GPSPI_USER2,
@@ -485,17 +834,29 @@ static void test_gpspi_gdma_and_concurrent(const void *data)
 {
     const GpspiChip *c = data;
     g_autofree char *img2 = create_pattern_flash(4 * MiB, 0x10);
-    g_autofree char *img3 = create_pattern_flash(4 * MiB, 0x20);
+    g_autofree char *img3 = c->spi3_base
+        ? create_pattern_flash(4 * MiB, 0x20) : NULL;
+    QTestState *qts;
 
-    QTestState *qts = qtest_initf(
-        "-machine %s "
-        "-drive id=fd2,file=%s,if=none,format=raw "
-        "-device gd25q32,bus=spi2,cs=0,drive=fd2 "
-        "-drive id=fd3,file=%s,if=none,format=raw "
-        "-device gd25q32,bus=spi3,cs=0,drive=fd3",
-        c->machine, img2, img3);
+    if (c->spi3_base) {
+        qts = qtest_initf(
+            "-machine %s "
+            "-drive id=fd2,file=%s,if=none,format=raw "
+            "-device gd25q32,bus=spi2,cs=0,drive=fd2 "
+            "-drive id=fd3,file=%s,if=none,format=raw "
+            "-device gd25q32,bus=spi3,cs=0,drive=fd3",
+            c->machine, img2, img3);
+    } else {
+        qts = qtest_initf(
+            "-machine %s "
+            "-drive id=fd2,file=%s,if=none,format=raw "
+            "-device gd25q32,bus=spi2,cs=0,drive=fd2",
+            c->machine, img2);
+    }
     g_unlink(img2);
-    g_unlink(img3);
+    if (img3) {
+        g_unlink(img3);
+    }
 
     const uint32_t ram = c->ram_base;
     const uint32_t tx2_desc0 = ram + 0x000, tx2_desc1 = ram + 0x010;
@@ -503,6 +864,8 @@ static void test_gpspi_gdma_and_concurrent(const void *data)
     const uint32_t tx3_desc0 = ram + 0x040, rx3_desc0 = ram + 0x050;
     const uint32_t tx2_buf = ram + 0x100, rx2_buf = ram + 0x300;
     const uint32_t tx3_buf = ram + 0x500, rx3_buf = ram + 0x700;
+    /* Use channel 1 on SPI2-only targets to also exercise non-zero channels */
+    const uint32_t spi2_chan = c->spi3_base ? 0 : 1;
 
     uint8_t pat2[256], pat3[256], got2[256], got3[256];
     for (int i = 0; i < 256; i++) {
@@ -510,31 +873,36 @@ static void test_gpspi_gdma_and_concurrent(const void *data)
         pat3[i] = (uint8_t)((255 - i) ^ 0x3C);
     }
     qtest_memwrite(qts, tx2_buf, pat2, 256);
-    qtest_memwrite(qts, tx3_buf, pat3, 256);
+    if (c->spi3_base) {
+        qtest_memwrite(qts, tx3_buf, pat3, 256);
+    }
 
     /*
-     * Program 256 bytes on SPI2 (channel 0, 2 chained TX descriptors) and
-     * 256 bytes on SPI3 (channel 1, 1 TX descriptor) with BOTH AXI GDMA
-     * channels armed simultaneously to verify PERI_SEL + START routing.
+     * Program 256 bytes on SPI2 (2 chained TX descriptors), plus 256 bytes
+     * concurrently on SPI3 where present to verify PERI_SEL + START routing.
      */
     gpspi_flash_wren(qts, c->spi2_base, 0);
-    gpspi_flash_wren(qts, c->spi3_base, 0);
+    gdma_write_desc(qts, tx2_desc0, DESC_CFG(128, 128, false),
+                    tx2_buf, tx2_desc1);
+    gdma_write_desc(qts, tx2_desc1, DESC_CFG(128, 128, true),
+                    tx2_buf + 128, 0);
+    gdma_start_out(qts, c, spi2_chan, c->spi2_peri, tx2_desc0);
 
-    axi_gdma_write_desc(qts, tx2_desc0, DESC_CFG(128, 128, false),
-                        tx2_buf, tx2_desc1);
-    axi_gdma_write_desc(qts, tx2_desc1, DESC_CFG(128, 128, true),
-                        tx2_buf + 128, 0);
-    axi_gdma_write_desc(qts, tx3_desc0, DESC_CFG(256, 256, true),
+    if (c->spi3_base) {
+        gpspi_flash_wren(qts, c->spi3_base, 0);
+        gdma_write_desc(qts, tx3_desc0, DESC_CFG(256, 256, true),
                         tx3_buf, 0);
+        gdma_start_out(qts, c, 1, c->spi3_peri, tx3_desc0);
+    }
 
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx2_desc0);
-    axi_gdma_start_out(qts, c->axi_gdma_base, 1, AXI_GDMA_PERI_SPI3, tx3_desc0);
-
-    /* Fire SPI3 first even though channel 0 (SPI2) is also started */
+    /* Fire SPI3 first (if present) even though channel 0 (SPI2) is armed */
     const uint32_t page_off = 0x006000;
     const uint32_t bases[2] = { c->spi3_base, c->spi2_base };
     for (int k = 0; k < 2; k++) {
         uint32_t b = bases[k];
+        if (!b) {
+            continue;
+        }
         gpspi_select_cs(qts, b, 0, false);
         esp_reg_writel(qts, b, A_GPSPI_CTRL, R_GPSPI_CTRL_D_POL_MASK);
         esp_reg_writel(qts, b, A_GPSPI_ADDR, page_off << 8);
@@ -553,21 +921,25 @@ static void test_gpspi_gdma_and_concurrent(const void *data)
         gpspi_exec(qts, b);
     }
 
-    /* Check TX GDMA descriptor writeback and EOF status on channel 0 */
+    /* Check TX GDMA descriptor writeback and EOF status on SPI2 channel */
     g_assert_cmphex(qtest_readl(qts, tx2_desc1) & DESC_OWNER, ==, 0);
-    g_assert_cmphex(esp_reg_readl(qts, c->axi_gdma_base + AXI_GDMA_OUT_START,
-                                  AXI_GDMA_SUC_EOF_OFF), ==, tx2_desc1);
+    g_assert_cmphex(gdma_out_suc_eof(qts, c, spi2_chan), ==, tx2_desc1);
 
-    /* Read both back via GDMA RX (2 chained descriptors on SPI2, 1 on SPI3) */
-    axi_gdma_write_desc(qts, rx2_desc0, DESC_OWNER | 128, rx2_buf, rx2_desc1);
-    axi_gdma_write_desc(qts, rx2_desc1, DESC_OWNER | 128, rx2_buf + 128, 0);
-    axi_gdma_write_desc(qts, rx3_desc0, DESC_OWNER | 256, rx3_buf, 0);
+    /* Read back via GDMA RX (2 chained descriptors on SPI2, 1 on SPI3) */
+    gdma_write_desc(qts, rx2_desc0, DESC_OWNER | 128, rx2_buf, rx2_desc1);
+    gdma_write_desc(qts, rx2_desc1, DESC_OWNER | 128, rx2_buf + 128, 0);
+    gdma_start_in(qts, c, spi2_chan, c->spi2_peri, rx2_desc0);
 
-    axi_gdma_start_in(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, rx2_desc0);
-    axi_gdma_start_in(qts, c->axi_gdma_base, 1, AXI_GDMA_PERI_SPI3, rx3_desc0);
+    if (c->spi3_base) {
+        gdma_write_desc(qts, rx3_desc0, DESC_OWNER | 256, rx3_buf, 0);
+        gdma_start_in(qts, c, 1, c->spi3_peri, rx3_desc0);
+    }
 
     for (int k = 0; k < 2; k++) {
         uint32_t b = bases[k];
+        if (!b) {
+            continue;
+        }
         gpspi_select_cs(qts, b, 0, false);
         esp_reg_writel(qts, b, A_GPSPI_ADDR, page_off << 8);
         esp_reg_writel(qts, b, A_GPSPI_USER,
@@ -584,16 +956,18 @@ static void test_gpspi_gdma_and_concurrent(const void *data)
     }
 
     qtest_memread(qts, rx2_buf, got2, 256);
-    qtest_memread(qts, rx3_buf, got3, 256);
     g_assert_cmpmem(got2, 256, pat2, 256);
-    g_assert_cmpmem(got3, 256, pat3, 256);
+    if (c->spi3_base) {
+        qtest_memread(qts, rx3_buf, got3, 256);
+        g_assert_cmpmem(got3, 256, pat3, 256);
+    }
 
     /* Verify RX descriptor length, owner=0, suc_eof=1, and IN_SUC_EOF */
     uint32_t dw0 = qtest_readl(qts, rx2_desc1);
     g_assert_cmphex(dw0 & DESC_OWNER, ==, 0);
     g_assert_cmphex(dw0 & DESC_EOF, ==, DESC_EOF);
     g_assert_cmpuint((dw0 >> 12) & 0xFFF, ==, 128);
-    g_assert_cmphex(esp_reg_readl(qts, c->axi_gdma_base, AXI_GDMA_INT_RAW_OFF) &
+    g_assert_cmphex(gdma_in_int_raw(qts, c, spi2_chan) &
                     (R_GDMA_INTERRUPT_IN_DONE_MASK |
                      R_GDMA_INTERRUPT_IN_SUC_EOF_MASK),
                     ==, R_GDMA_INTERRUPT_IN_DONE_MASK |
@@ -619,9 +993,8 @@ static void test_gpspi_gdma_and_concurrent(const void *data)
         uint8_t nc_got[64] = { 0 };
 
         qtest_memwrite(qts, nc_buf, nc_got, 64);
-        axi_gdma_write_desc(qts, nc_desc, DESC_OWNER | 64, nc_buf, 0);
-        axi_gdma_start_in(qts, c->axi_gdma_base, 1, AXI_GDMA_PERI_SPI3,
-                          nc_desc);
+        gdma_write_desc(qts, nc_desc, DESC_OWNER | 64, nc_buf, 0);
+        gdma_start_in(qts, c, 1, c->spi3_peri, nc_desc);
         gpspi_select_cs(qts, c->spi3_base, 0, false);
         esp_reg_writel(qts, c->spi3_base, A_GPSPI_ADDR, page_off << 8);
         esp_reg_writel(qts, c->spi3_base, A_GPSPI_USER,
@@ -701,12 +1074,12 @@ static void test_gpspi_sct(const void *data)
         qtest_writel(qts, conf1_addr + i * 4, conf1[i]);
     }
 
-    axi_gdma_write_desc(qts, tx_d0, DESC_CFG(60, 60, false), conf0_addr, tx_d1);
-    axi_gdma_write_desc(qts, tx_d1, DESC_CFG(60, 60, true), conf1_addr, 0);
-    axi_gdma_write_desc(qts, rx_d0, DESC_OWNER | 128, rx_buf, 0);
+    gdma_write_desc(qts, tx_d0, DESC_CFG(60, 60, false), conf0_addr, tx_d1);
+    gdma_write_desc(qts, tx_d1, DESC_CFG(60, 60, true), conf1_addr, 0);
+    gdma_write_desc(qts, rx_d0, DESC_OWNER | 128, rx_buf, 0);
 
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx_d0);
-    axi_gdma_start_in(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, rx_d0);
+    gdma_start_out(qts, c, 0, c->spi2_peri, tx_d0);
+    gdma_start_in(qts, c, 0, c->spi2_peri, rx_d0);
 
     esp_reg_writel(qts, base, A_GPSPI_DMA_INT_CLR, GPSPI_INT_ALL_MASK);
     esp_reg_writel(qts, base, A_GPSPI_SLAVE,
@@ -727,8 +1100,8 @@ static void test_gpspi_sct(const void *data)
 
     /* Wrong SCT magic value triggers SEG_MAGIC_ERR instead of SEG_TRANS_DONE */
     qtest_writel(qts, conf0_addr, (5U << 28) | 0x7FFFU);
-    axi_gdma_write_desc(qts, tx_d0, DESC_CFG(60, 60, true), conf0_addr, 0);
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx_d0);
+    gdma_write_desc(qts, tx_d0, DESC_CFG(60, 60, true), conf0_addr, 0);
+    gdma_start_out(qts, c, 0, c->spi2_peri, tx_d0);
     esp_reg_writel(qts, base, A_GPSPI_DMA_INT_CLR, GPSPI_INT_ALL_MASK);
     gpspi_exec(qts, base);
 
@@ -739,10 +1112,16 @@ static void test_gpspi_sct(const void *data)
     qtest_quit(qts);
 }
 
-static bool clic_line_pending(QTestState *qts, uint32_t clic_base, int line)
+static bool gpspi_irq_pending(QTestState *qts, const GpspiChip *c,
+                              int irq_src, int clic_line)
 {
-    uint32_t val = esp_reg_readl(qts, clic_base, 0x1000 + line * 4);
-    return (val & 1U) != 0;
+    if (c->irq_kind == GPSPI_IRQ_CLIC) {
+        uint32_t val = esp_reg_readl(qts, c->clic_base, 0x1000 + clic_line * 4);
+        return (val & 1U) != 0;
+    }
+    uint32_t reg = c->int_status_off + (irq_src / 32) * 4;
+    uint32_t val = esp_reg_readl(qts, c->intmtx_base, reg);
+    return (val & BIT(irq_src % 32)) != 0;
 }
 
 static void test_gpspi_irq_and_reset(const void *data)
@@ -762,39 +1141,47 @@ static void test_gpspi_irq_and_reset(const void *data)
     };
 
     for (int i = 0; i < 2; i++) {
-        /* Route SPI IRQ source to CLIC line */
-        esp_reg_writel(qts, c->intmtx_base, insts[i].irq_src * 4,
-                       insts[i].clic_line);
-        g_assert_false(clic_line_pending(qts, c->clic_base,
+        if (!insts[i].base) {
+            continue;
+        }
+        /* Route SPI IRQ source to CLIC line when using CLIC */
+        if (c->irq_kind == GPSPI_IRQ_CLIC) {
+            esp_reg_writel(qts, c->intmtx_base, insts[i].irq_src * 4,
+                           insts[i].clic_line);
+        }
+        g_assert_false(gpspi_irq_pending(qts, c, insts[i].irq_src,
                                          insts[i].clic_line));
 
-        /* Software-forced TRANS_DONE via DMA_INT_SET (used by spi_hal_init) */
+        /* Software-forced TRANS_DONE (used by spi_hal_init) */
         esp_reg_writel(qts, insts[i].base, A_GPSPI_DMA_INT_ENA,
                        GPSPI_INT_TRANS_DONE);
-        esp_reg_writel(qts, insts[i].base, A_GPSPI_DMA_INT_SET,
+        esp_reg_writel(qts, insts[i].base,
+                       c->c3_layout ? A_GPSPI_DMA_INT_RAW : A_GPSPI_DMA_INT_SET,
                        GPSPI_INT_TRANS_DONE);
         g_assert_cmphex(esp_reg_readl(qts, insts[i].base, A_GPSPI_DMA_INT_ST),
                         ==, GPSPI_INT_TRANS_DONE);
-        g_assert_true(clic_line_pending(qts, c->clic_base, insts[i].clic_line));
+        g_assert_true(gpspi_irq_pending(qts, c, insts[i].irq_src,
+                                        insts[i].clic_line));
 
         /* Clear lowers IRQ */
         esp_reg_writel(qts, insts[i].base, A_GPSPI_DMA_INT_CLR,
                        GPSPI_INT_TRANS_DONE);
         g_assert_cmphex(esp_reg_readl(qts, insts[i].base, A_GPSPI_DMA_INT_ST),
                         ==, 0);
-        g_assert_false(clic_line_pending(qts, c->clic_base,
+        g_assert_false(gpspi_irq_pending(qts, c, insts[i].irq_src,
                                          insts[i].clic_line));
 
         /* Transaction raises TRANS_DONE IRQ */
         esp_reg_writel(qts, insts[i].base, A_GPSPI_W0, 0xDEADBEEF);
         gpspi_exec(qts, insts[i].base);
-        g_assert_true(clic_line_pending(qts, c->clic_base, insts[i].clic_line));
+        g_assert_true(gpspi_irq_pending(qts, c, insts[i].irq_src,
+                                        insts[i].clic_line));
 
-        /* Peripheral reset via HP_SYS_CLKRST clears registers and lowers IRQ */
-        uint32_t cur = esp_reg_readl(qts, c->clkrst_base, insts[i].rst_reg);
-        esp_reg_writel(qts, c->clkrst_base, insts[i].rst_reg,
+        /* Peripheral reset clears registers and lowers IRQ */
+        uint32_t cur = esp_reg_readl(qts, c->rst_base, insts[i].rst_reg);
+        esp_reg_writel(qts, c->rst_base, insts[i].rst_reg,
                        cur | insts[i].rst_bit);
-        esp_reg_writel(qts, c->clkrst_base, insts[i].rst_reg,
+        esp_reg_writel(qts, c->rst_base, insts[i].rst_reg,
                        cur & ~insts[i].rst_bit);
 
         g_assert_cmphex(esp_reg_readl(qts, insts[i].base, A_GPSPI_W0), ==, 0);
@@ -802,7 +1189,7 @@ static void test_gpspi_irq_and_reset(const void *data)
                         ==, 0);
         g_assert_cmphex(esp_reg_readl(qts, insts[i].base, A_GPSPI_DMA_INT_RAW),
                         ==, 0);
-        g_assert_false(clic_line_pending(qts, c->clic_base,
+        g_assert_false(gpspi_irq_pending(qts, c, insts[i].irq_src,
                                          insts[i].clic_line));
     }
 
@@ -874,10 +1261,10 @@ static void test_gpspi_vector_bulk(const void *data)
     qtest_memwrite(qts, tx_b1, src500 + 100, 250);
     qtest_memwrite(qts, tx_b2, src500 + 350, 150);
 
-    axi_gdma_write_desc(qts, tx_d0, DESC_CFG(100, 100, false), tx_b0, tx_d1);
-    axi_gdma_write_desc(qts, tx_d1, DESC_CFG(250, 250, false), tx_b1, tx_d2);
-    axi_gdma_write_desc(qts, tx_d2, DESC_CFG(150, 150, true), tx_b2, 0);
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx_d0);
+    gdma_write_desc(qts, tx_d0, DESC_CFG(100, 100, false), tx_b0, tx_d1);
+    gdma_write_desc(qts, tx_d1, DESC_CFG(250, 250, false), tx_b1, tx_d2);
+    gdma_write_desc(qts, tx_d2, DESC_CFG(150, 150, true), tx_b2, 0);
+    gdma_start_out(qts, c, 0, c->spi2_peri, tx_d0);
 
     gpspi_select_cs(qts, base, 1, false);
     esp_reg_writel(qts, base, A_GPSPI_CTRL, R_GPSPI_CTRL_D_POL_MASK);
@@ -919,8 +1306,8 @@ static void test_gpspi_vector_bulk(const void *data)
     qtest_memwrite(qts, fb_b1, fb512 + 256, 128);
     qtest_memwrite(qts, fb_b2, fb512 + 384, 128);
 
-    axi_gdma_write_desc(qts, tx_d0, DESC_CFG(256, 256, true), fb_b0, 0);
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx_d0);
+    gdma_write_desc(qts, tx_d0, DESC_CFG(256, 256, true), fb_b0, 0);
+    gdma_start_out(qts, c, 0, c->spi2_peri, tx_d0);
 
     gpspi_select_cs(qts, base, 1, true);
     esp_reg_writel(qts, base, A_GPSPI_CTRL, R_GPSPI_CTRL_D_POL_MASK);
@@ -938,9 +1325,9 @@ static void test_gpspi_vector_bulk(const void *data)
     gpspi_exec(qts, base);
 
     /* Continuation segment: no command or address, CS released at end */
-    axi_gdma_write_desc(qts, tx_d0, DESC_CFG(128, 128, false), fb_b1, tx_d1);
-    axi_gdma_write_desc(qts, tx_d1, DESC_CFG(128, 128, true), fb_b2, 0);
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx_d0);
+    gdma_write_desc(qts, tx_d0, DESC_CFG(128, 128, false), fb_b1, tx_d1);
+    gdma_write_desc(qts, tx_d1, DESC_CFG(128, 128, true), fb_b2, 0);
+    gdma_start_out(qts, c, 0, c->spi2_peri, tx_d0);
 
     gpspi_select_cs(qts, base, 1, false);
     esp_reg_writel(qts, base, A_GPSPI_USER,
@@ -959,10 +1346,10 @@ static void test_gpspi_vector_bulk(const void *data)
     const uint32_t rx_b1 = ram + 0x3400;
     const uint32_t rx_b2 = ram + 0x3800;
 
-    axi_gdma_write_desc(qts, rx_d0, DESC_CFG(128, 0, false), rx_b0, rx_d1);
-    axi_gdma_write_desc(qts, rx_d1, DESC_CFG(200, 0, false), rx_b1, rx_d2);
-    axi_gdma_write_desc(qts, rx_d2, DESC_CFG(184, 0, false), rx_b2, 0);
-    axi_gdma_start_in(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, rx_d0);
+    gdma_write_desc(qts, rx_d0, DESC_CFG(128, 0, false), rx_b0, rx_d1);
+    gdma_write_desc(qts, rx_d1, DESC_CFG(200, 0, false), rx_b1, rx_d2);
+    gdma_write_desc(qts, rx_d2, DESC_CFG(184, 0, false), rx_b2, 0);
+    gdma_start_in(qts, c, 0, c->spi2_peri, rx_d0);
 
     gpspi_select_cs(qts, base, 1, false);
     esp_reg_writel(qts, base, A_GPSPI_CTRL, R_GPSPI_CTRL_D_POL_MASK |
@@ -1005,13 +1392,13 @@ static void test_gpspi_vector_bulk(const void *data)
     }
     qtest_memwrite(qts, tx_b0, fd_tx, 60);
     qtest_memwrite(qts, tx_b1, fd_tx + 60, 40);
-    axi_gdma_write_desc(qts, tx_d0, DESC_CFG(60, 60, false), tx_b0, tx_d1);
-    axi_gdma_write_desc(qts, tx_d1, DESC_CFG(40, 40, true), tx_b1, 0);
-    axi_gdma_write_desc(qts, rx_d0, DESC_CFG(30, 0, false), rx_b0, rx_d1);
-    axi_gdma_write_desc(qts, rx_d1, DESC_CFG(30, 0, false), rx_b1, rx_d2);
-    axi_gdma_write_desc(qts, rx_d2, DESC_CFG(40, 0, false), rx_b2, 0);
-    axi_gdma_start_out(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, tx_d0);
-    axi_gdma_start_in(qts, c->axi_gdma_base, 0, AXI_GDMA_PERI_SPI2, rx_d0);
+    gdma_write_desc(qts, tx_d0, DESC_CFG(60, 60, false), tx_b0, tx_d1);
+    gdma_write_desc(qts, tx_d1, DESC_CFG(40, 40, true), tx_b1, 0);
+    gdma_write_desc(qts, rx_d0, DESC_CFG(30, 0, false), rx_b0, rx_d1);
+    gdma_write_desc(qts, rx_d1, DESC_CFG(30, 0, false), rx_b1, rx_d2);
+    gdma_write_desc(qts, rx_d2, DESC_CFG(40, 0, false), rx_b2, 0);
+    gdma_start_out(qts, c, 0, c->spi2_peri, tx_d0);
+    gdma_start_in(qts, c, 0, c->spi2_peri, rx_d0);
 
     gpspi_select_cs(qts, base, 1, false);
     esp_reg_writel(qts, base, A_GPSPI_CTRL, R_GPSPI_CTRL_D_POL_MASK);
