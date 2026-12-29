@@ -7,8 +7,8 @@ Pytest harness, per-chip metadata, and firmware/emulator test suites for the ESP
 - `harness/`: local `pytest-embedded` extension providing strict failure checks, capability filtering, gap xfails, and `cmakev2` build helpers.
 - `chips/<chip>/chip.toml`: static metadata, default eFuse values, and `QEMU_*` structural capability flags for each supported chip (`qemu_binary` and `QEMU_ARCH` are derived from `arch`).
 - `chips/<chip>/gaps/<area>.toml`: unimplemented-feature entries applied as strict `pytest.mark.xfail`. Remove or trim entries when implementing a feature.
-- `firmware/`: `cmakev2` multi-binary project auto-discovering `tests/*.c` (parsing built-in `dependencies` and `compile_options` from `idf-build-file:` frontmatter) plus optional `tests/<test>.cmake` files for extra sources or target-specific rules. Each standalone `app_main()` `.c` file also builds via `idf.py build-file`.
-- `emulator/`: QEMU-only tests (ROM boot, QMP, download mode, GDB, replay).
+- `firmware/`: `cmakev2` multi-binary project auto-discovering `tests/*.c` (parsing built-in `dependencies` and `compile_options` from `idf-build-file:` frontmatter) plus optional `tests/<test>.cmake` files for extra sources or target-specific rules. Standalone custom-config tests (QIO flash, PSRAM, flash encryption) are in `firmware/custom/` and use `idf-build-file:` frontmatter. Every `.c` test file also builds standalone via `idf.py build-file`.
+- `emulator/`: QEMU-only tests (ROM boot, QMP, `esptool` download-mode flashing, GDB, replay).
 - `tests/`: unit tests for the harness itself.
 
 ## Running tests

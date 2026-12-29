@@ -170,7 +170,7 @@ test_esp_tests_riscv32_1:
       artifacts: true
   variables:
     ESP_ARCH: "riscv32"
-    ESP_SHARD_ARGS: "--esp-shard 1/2"
+    ESP_SHARD_ARGS: "--esp-shard 1/4"
 
 test_esp_tests_riscv32_2:
   extends: .test_esp_tests_template
@@ -179,7 +179,25 @@ test_esp_tests_riscv32_2:
       artifacts: true
   variables:
     ESP_ARCH: "riscv32"
-    ESP_SHARD_ARGS: "--esp-shard 2/2"
+    ESP_SHARD_ARGS: "--esp-shard 2/4"
+
+test_esp_tests_riscv32_3:
+  extends: .test_esp_tests_template
+  needs:
+    - job: build_linux_riscv32_softmmu
+      artifacts: true
+  variables:
+    ESP_ARCH: "riscv32"
+    ESP_SHARD_ARGS: "--esp-shard 3/4"
+
+test_esp_tests_riscv32_4:
+  extends: .test_esp_tests_template
+  needs:
+    - job: build_linux_riscv32_softmmu
+      artifacts: true
+  variables:
+    ESP_ARCH: "riscv32"
+    ESP_SHARD_ARGS: "--esp-shard 4/4"
 
 upload_to_http:
   image: espressif/scp
