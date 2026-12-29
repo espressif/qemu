@@ -163,12 +163,27 @@ static void esp32s31_cache_init(Object *obj)
     sysbus_init_mmio(sbd, &s->iomem);
 }
 
+static bool esp32s31_flash_win_accepts(void *opaque, hwaddr addr,
+                                       unsigned size, bool is_write,
+                                       MemTxAttrs attrs)
+{
+    return !is_write;
+}
+
+static const MemoryRegionOps esp32s31_flash_win_ops = {
+    .write = NULL,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.accepts = esp32s31_flash_win_accepts,
+};
+
 static void esp32s31_cache_realize(DeviceState *dev, Error **errp)
 {
     ESP32S31CacheState *s = ESP32S31_CACHE(dev);
 
-    memory_region_init_ram(&s->flash_win, OBJECT(dev), "esp32s31.flash_window",
-                           ESP32S31_FLASH_WINDOW_SIZE, &error_abort);
+    memory_region_init_rom_device(&s->flash_win, OBJECT(dev),
+                                  &esp32s31_flash_win_ops, s,
+                                  "esp32s31.flash_window",
+                                  ESP32S31_FLASH_WINDOW_SIZE, &error_abort);
 }
 
 static void esp32s31_cache_class_init(ObjectClass *klass, void *data)

@@ -59,7 +59,8 @@ static void esp32p4_spi_mem_load_page(ESP32P4SpiMemState *s,
         }
     }
 
-    memory_region_set_dirty(s->flash_win_mr, virtual_offset, page_size);
+    /* Flush the rom_device page so TCG invalidates stale translation blocks. */
+    memory_region_flush_rom_device(s->flash_win_mr, virtual_offset, page_size);
 }
 
 static uint64_t esp32p4_spi_mem_read(void *opaque, hwaddr addr,

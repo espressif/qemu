@@ -91,7 +91,8 @@ static void esp32c5_spi_mem_load_page(ESP32C5SpiMemState *s,
                      (uint64_t)virtual_offset, page_size);
 #endif
             blk_pread(s->flash_blk, physical_offset, page_size, flash_data, 0);
-            memory_region_set_dirty(&s->flash_mr, physical_offset, page_size);
+            memory_region_flush_rom_device(&s->flash_mr, physical_offset,
+                                           page_size);
         }
     }
 }
@@ -282,6 +283,19 @@ static void esp32c5_spi_mem_reset_hold(Object *obj, ResetType type)
     esp32c5_spi_mem_invalidate_range(s, 0, C5_EXTMEM_REGION_SIZE);
 }
 
+static bool esp32c5_flash_mr_accepts(void *opaque, hwaddr addr,
+                                     unsigned size, bool is_write,
+                                     MemTxAttrs attrs)
+{
+    return !is_write;
+}
+
+static const MemoryRegionOps esp32c5_flash_mr_ops = {
+    .write = NULL,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.accepts = esp32c5_flash_mr_accepts,
+};
+
 static void esp32c5_spi_mem_realize(DeviceState *dev, Error **errp)
 {
     ESP32C5SpiMemState *s = ESP32C5_SPI_MEM(dev);
@@ -290,9 +304,10 @@ static void esp32c5_spi_mem_realize(DeviceState *dev, Error **errp)
 
     if (s->flash_blk != NULL) {
         s->flash_size = blk_getlength(s->flash_blk);
-        memory_region_init_ram(&s->flash_mr, OBJECT(s),
-                               "esp32c5.spi_mem.flash_mr",
-                               s->flash_size, &error_fatal);
+        memory_region_init_rom_device(&s->flash_mr, OBJECT(s),
+                                      &esp32c5_flash_mr_ops, s,
+                                      "esp32c5.spi_mem.flash_mr",
+                                      s->flash_size, &error_fatal);
         address_space_init(&s->flash_as, &s->flash_mr,
                            "esp32c5.spi_mem.flash_as");
     }

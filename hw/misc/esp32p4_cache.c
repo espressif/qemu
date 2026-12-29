@@ -173,12 +173,27 @@ static void esp32p4_cache_init(Object *obj)
     sysbus_init_mmio(sbd, &s->iomem);
 }
 
+static bool esp32p4_flash_win_accepts(void *opaque, hwaddr addr,
+                                      unsigned size, bool is_write,
+                                      MemTxAttrs attrs)
+{
+    return !is_write;
+}
+
+static const MemoryRegionOps esp32p4_flash_win_ops = {
+    .write = NULL,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.accepts = esp32p4_flash_win_accepts,
+};
+
 static void esp32p4_cache_realize(DeviceState *dev, Error **errp)
 {
     ESP32P4CacheState *s = ESP32P4_CACHE(dev);
 
-    memory_region_init_ram(&s->flash_win, OBJECT(dev), "esp32p4.flash_window",
-                           ESP32P4_FLASH_WINDOW_SIZE, &error_abort);
+    memory_region_init_rom_device(&s->flash_win, OBJECT(dev),
+                                  &esp32p4_flash_win_ops, s,
+                                  "esp32p4.flash_window",
+                                  ESP32P4_FLASH_WINDOW_SIZE, &error_abort);
 }
 
 static void esp32p4_cache_class_init(ObjectClass *klass, void *data)

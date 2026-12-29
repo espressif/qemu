@@ -70,7 +70,8 @@ static void esp32c6_spi_mem_load_page(ESP32C6SpiMemState *s, uint32_t entry_inde
             word_data[i] = 0xDEADBEEF;
         }
     }
-    memory_region_set_dirty(s->dcache_mr, virtual_offset, page_size);
+    /* Flush the rom_device page so TCG invalidates stale translation blocks. */
+    memory_region_flush_rom_device(s->dcache_mr, virtual_offset, page_size);
 }
 
 static uint64_t esp32c6_spi_mem_read(void *opaque, hwaddr addr, unsigned int size)
