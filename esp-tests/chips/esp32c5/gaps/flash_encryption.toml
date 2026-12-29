@@ -1,0 +1,3 @@
+[[xfail]]
+test = "test_flash_encryption"
+reason = "XTS-AES flash encryption is not modeled for this machine (spi1.xts_aes is NULL)"

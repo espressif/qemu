@@ -1,0 +1,158 @@
+"""Custom-config firmware tests: QIO flash, quad/octal PSRAM, and flash encryption."""
+
+from __future__ import annotations
+
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from harness.firmware_builder import merge_raw_binaries
+from harness.qemu_runner import alloc_tcp_port, wait_for_tcp_port
+
+FLASH_ENC_IMAGE_SIZE = 4 * 1024 * 1024
+
+
+def _run_tool(cmd: list[str], *, timeout: float = 60.0) -> None:
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if res.returncode != 0:
+        raise AssertionError(
+            f"Command failed (rc={res.returncode}): {' '.join(cmd)}\n"
+            f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        )
+
+
+def test_qio_flash(chip, run_custom_firmware):
+    dut = run_custom_firmware("qio_flash.c", flash_size="4MB")
+    dut.expect(r"SPI Mode\s+:\s+QIO|flash io:\s+qio", timeout=60)
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 2
+
+
+@pytest.mark.requires("SOC_SPIRAM_SUPPORTED == 1")
+def test_psram_basic(chip, run_custom_firmware):
+    # ESP32 default CONFIG_SPIRAM_CACHE_WORKAROUND runs a dual-core TG1WDT livelock
+    # high-level ISR that requires concurrent cores (MTTCG) instead of single-threaded icount.
+    kwargs = {"icount": None} if chip.name == "esp32" else {}
+    dut = run_custom_firmware(
+        "psram_basic.c",
+        extra_args=chip.psram_qemu_args,
+        **kwargs,
+    )
+    dut.expect_unity_test_output(timeout=30)
+    assert len(dut.testsuite.testcases) == 2
+
+
+@pytest.mark.requires("SOC_SPI_MEM_SUPPORT_FLASH_OPI_MODE == 1")
+def test_psram_octal_qio(chip, run_custom_firmware):
+    dut = run_custom_firmware(
+        "psram_octal_qio.c",
+        flash_size="8MB",
+        extra_args=("-m", "8M", "-global", "ssi_psram.is_octal=true"),
+    )
+    dut.expect(r"SPI Mode\s+:\s+QIO|flash io:\s+qio", timeout=60)
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 2
+
+
+@pytest.mark.requires("SOC_FLASH_ENC_SUPPORTED == 1")
+@pytest.mark.no_icount
+def test_flash_encryption(chip, build_custom_firmware_app, qemu_launcher, tmp_path: Path):
+    fw = build_custom_firmware_app("flash_encryption.c")
+
+    key_file = tmp_path / "flash_enc_key.bin"
+    key_file.write_bytes(random.Random(0).randbytes(32))
+
+    fe = chip.flash_encryption
+    encrypted_segments: list[tuple[int, Path]] = []
+    for idx, (offset, bin_path) in enumerate(fw.flash_files().items()):
+        enc_path = tmp_path / f"enc_{idx}_{bin_path.name}"
+        cmd = [sys.executable, "-m", "espsecure", "encrypt-flash-data"]
+        if fe.scheme:
+            cmd.append(fe.scheme)
+        cmd.extend(
+            [
+                "--keyfile",
+                str(key_file),
+                "--address",
+                hex(offset),
+                "--output",
+                str(enc_path),
+                str(bin_path),
+            ]
+        )
+        _run_tool(cmd)
+        encrypted_segments.append((offset, enc_path))
+
+    flash_img = tmp_path / f"{chip.name}_flash_enc.bin"
+    merge_raw_binaries(flash_img, FLASH_ENC_IMAGE_SIZE, encrypted_segments)
+
+    efuse_img = tmp_path / f"{chip.name}_efuse.bin"
+    efuse_img.write_bytes(chip.efuse_bytes())
+
+    tcp_port = alloc_tcp_port()
+    dl_dut = qemu_launcher(
+        chip,
+        image_path=flash_img,
+        efuse_path=efuse_img,
+        serial_mode=f"tcp:127.0.0.1:{tcp_port},server,nowait",
+        extra_args=(
+            "-global",
+            f"driver={chip.name}.gpio,property=strap_mode,value={chip.strap_mode}",
+        ),
+    )
+    wait_for_tcp_port(tcp_port, timeout=15.0)
+    port_url = f"socket://127.0.0.1:{tcp_port}"
+
+    for efuse_kv in fe.efuses:
+        name, val = efuse_kv.split("=", 1)
+        _run_tool(
+            [
+                sys.executable,
+                "-m",
+                "espefuse",
+                "--chip",
+                chip.name,
+                "--do-not-confirm",
+                "--before",
+                "no-reset",
+                "-p",
+                port_url,
+                "burn-efuse",
+                name,
+                val,
+            ]
+        )
+
+    burn_key_cmd = [
+        sys.executable,
+        "-m",
+        "espefuse",
+        "--chip",
+        chip.name,
+        "--do-not-confirm",
+        "--before",
+        "no-reset-no-sync",
+        "-p",
+        port_url,
+        "burn-key",
+        fe.key_block,
+        str(key_file),
+    ]
+    if fe.key_type:
+        burn_key_cmd.append(fe.key_type)
+    _run_tool(burn_key_cmd)
+
+    # Flush burned eFuses to disk before launching flash-boot QEMU.
+    dl_dut.verify_and_shutdown()
+
+    boot_dut = qemu_launcher(
+        chip,
+        image_path=flash_img,
+        efuse_path=efuse_img,
+        icount="shift=3",
+    )
+    boot_dut.expect_unity_test_output(timeout=25)
+    assert len(boot_dut.testsuite.testcases) == 2

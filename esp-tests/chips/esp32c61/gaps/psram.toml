@@ -1,0 +1,3 @@
+[[xfail]]
+test = "test_psram_basic"
+reason = "PSRAM device and cache mapping are not yet modeled for this machine"
