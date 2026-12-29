@@ -128,7 +128,15 @@ void cpu_get_tb_cpu_state(CPURISCVState *env, vaddr *pc,
     uint32_t flags = 0;
 
     *pc = env->xl == MXL_RV32 ? env->pc & UINT32_MAX : env->pc;
-    *cs_base = 0;
+    /*
+     * Heterogeneous multi-core machines (e.g. ESP32-S31 where only core 1
+     * implements PIE, or future SoCs with different PIE ISA versions per core)
+     * share QEMU's global TB cache. Key cs_base on the active Espressif custom
+     * extensions so cores with different decoders never alias each other's TBs.
+     */
+    *cs_base = (cpu->cfg.ext_xesploop ? BIT_ULL(0) : 0) |
+               (cpu->cfg.ext_xespv2p1 ? BIT_ULL(1) : 0) |
+               (cpu->cfg.ext_xespv2p2 ? BIT_ULL(2) : 0);
 
     if (cpu->cfg.ext_zve32x) {
         /*
@@ -215,6 +223,11 @@ void cpu_get_tb_cpu_state(CPURISCVState *env, vaddr *pc,
     }
     if (env->cur_pmbase != 0) {
         flags = FIELD_DP32(flags, TB_FLAGS, PM_BASE_ENABLED, 1);
+    }
+    if (cpu->cfg.ext_xesploop &&
+        (env->esp_hwlp.state & 0x3) != 0 &&
+        (env->esp_hwlp.count[0] != 0 || env->esp_hwlp.count[1] != 0)) {
+        flags = FIELD_DP32(flags, TB_FLAGS, ESP_HWLP_ACTIVE, 1);
     }
 
     *pflags = flags;

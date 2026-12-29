@@ -162,6 +162,10 @@ struct RISCVCPUConfig {
     bool ext_xtheadmempair;
     bool ext_xtheadsync;
     bool ext_XVentanaCondOps;
+    /* Espressif custom extensions (per-core configurable) */
+    bool ext_xesploop;
+    bool ext_xespv2p1;
+    bool ext_xespv2p2;
 
     uint32_t pmu_mask;
     uint16_t vlenb;
@@ -218,5 +222,20 @@ MATERIALISE_EXT_PREDICATE(xtheadmemidx)
 MATERIALISE_EXT_PREDICATE(xtheadmempair)
 MATERIALISE_EXT_PREDICATE(xtheadsync)
 MATERIALISE_EXT_PREDICATE(XVentanaCondOps)
+MATERIALISE_EXT_PREDICATE(xesploop)
+MATERIALISE_EXT_PREDICATE(xespv2p1)
+MATERIALISE_EXT_PREDICATE(xespv2p2)
+
+static inline bool has_xespv_p(const RISCVCPUConfig *cfg)
+{
+    return cfg->ext_xespv2p1 || cfg->ext_xespv2p2;
+}
+
+/* Vector register width in bytes for the enabled Espressif PIE version. */
+static inline unsigned esp_pie_vlen_bytes(const RISCVCPUConfig *cfg)
+{
+    /* v2.1 / v2.2 use 128-bit vectors; future v3.0 cores will return 32. */
+    return has_xespv_p(cfg) ? 16 : 0;
+}
 
 #endif

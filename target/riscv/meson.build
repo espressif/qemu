@@ -4,6 +4,8 @@ gen = [
   decodetree.process('insn32.decode', extra_args: '--static-decode=decode_insn32'),
   decodetree.process('xthead.decode', extra_args: '--static-decode=decode_xthead'),
   decodetree.process('XVentanaCondOps.decode', extra_args: '--static-decode=decode_XVentanaCodeOps'),
+  decodetree.process('xesploop.decode', extra_args: '--static-decode=decode_xesploop'),
+  decodetree.process('xespv2p2.decode', extra_args: '--static-decode=decode_xespv2p2'),
 ]
 
 riscv_ss = ss.source_set()
@@ -22,7 +24,8 @@ riscv_ss.add(files(
   'm128_helper.c',
   'crypto_helper.c',
   'zce_helper.c',
-  'vcrypto_helper.c'
+  'vcrypto_helper.c',
+  'esp_pie_helper.c'
 ))
 riscv_ss.add(when: 'CONFIG_RISCV_ESP32C3', if_true: files('esp_cpu.c'))
 riscv_ss.add(when: 'CONFIG_RISCV_ESP32C5', if_true: files('esp_cpu.c'))

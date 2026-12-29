@@ -104,11 +104,26 @@
 /* Espressif DSP extension CSRs (see IDF riscv/csr_dsp.h). */
 #define ESP_CPU_CSR_DSP_STATE     0x7f3
 
-/* State of the hardware loop and PIE coprocessors (see IDF riscv/csr_hwlp.h and
- * riscv/csr_pie.h). Only the low two bits are implemented. */
+/* State of the hardware loop and PIE coprocessors (see IDF riscv/csr_esp.h). */
 #define ESP_CPU_CSR_HWLP_STATE    0x7f1
 #define ESP_CPU_CSR_PIE_STATE     0x7f2
 #define ESP_CPU_COPROC_STATE_MASK 0x3
+#define ESP_CPU_HWLP_STATE_MASK   0x7   /* STATE[1:0] | URW[2] */
+#define ESP_CPU_HWLP_URW          BIT(2)
+#define ESP_CPU_CSR_LOOP0_START   0x7c6
+#define ESP_CPU_CSR_LOOP0_END     0x7c7
+#define ESP_CPU_CSR_LOOP0_COUNT   0x7c8
+#define ESP_CPU_CSR_LOOP1_START   0x7c9
+#define ESP_CPU_CSR_LOOP1_END     0x7ca
+#define ESP_CPU_CSR_LOOP1_COUNT   0x7cb
+#define ESP_CPU_CSR_ULOOP0_START  0x8c0
+#define ESP_CPU_CSR_ULOOP0_END    0x8c1
+#define ESP_CPU_CSR_ULOOP0_COUNT  0x8c2
+#define ESP_CPU_CSR_ULOOP1_START  0x8c3
+#define ESP_CPU_CSR_ULOOP1_END    0x8c4
+#define ESP_CPU_CSR_ULOOP1_COUNT  0x8c5
+#define ESP_CPU_CSR_UHWLP_STATE   0x8c6
+#define ESP_CPU_HWLP_COUNT_MASK   0x00ffffffU
 #define ESP_CPU_CSR_DSP_XACC_L    0x806
 #define ESP_CPU_CSR_DSP_XACC_H    0x807
 #define ESP_CPU_CSR_DSP_SAR       0x809
@@ -117,6 +132,8 @@
 /* Illegal instruction reason, see EXT_ILL_CSR in IDF riscv/vectors.S. */
 #define ESP_CPU_CSR_EXT_ILL       0x7f0
 #define ESP_CPU_EXT_ILL_RSN_FPU   BIT(0)
+#define ESP_CPU_EXT_ILL_RSN_HWLP  BIT(1)
+#define ESP_CPU_EXT_ILL_RSN_PIE   BIT(2)
 
 
 static RISCVException esp_cpu_csr_predicate(CPURISCVState *env, int csrno) {
@@ -226,6 +243,55 @@ static RISCVException esp_cpu_csr_read(CPURISCVState *env, int csrno, target_ulo
         *ret_value = s->pmpcfg_hi[csrno - ESP_CPU_CSR_PMPCFG4];
     } else if (csrno >= ESP_CPU_CSR_PMPADDR16 && csrno <= ESP_CPU_CSR_PMPADDR31) {
         *ret_value = s->pmpaddr_hi[csrno - ESP_CPU_CSR_PMPADDR16];
+    } else if (csrno >= ESP_CPU_CSR_LOOP0_START &&
+               csrno <= ESP_CPU_CSR_LOOP1_COUNT &&
+               riscv_cpu_cfg(env)->ext_xesploop) {
+        if ((env->esp_hwlp.state & ESP_CPU_COPROC_STATE_MASK) == 0) {
+            env->esp_ext_ill_pending = ESP_CPU_EXT_ILL_RSN_HWLP;
+            return RISCV_EXCP_ILLEGAL_INST;
+        }
+        int idx = csrno - ESP_CPU_CSR_LOOP0_START;
+        int loop = idx / 3;
+        switch (idx % 3) {
+        case 0:
+            *ret_value = env->esp_hwlp.start[loop];
+            break;
+        case 1:
+            *ret_value = env->esp_hwlp.end[loop];
+            break;
+        default:
+            *ret_value = env->esp_hwlp.count[loop];
+            break;
+        }
+    } else if (csrno >= ESP_CPU_CSR_ULOOP0_START &&
+               csrno <= ESP_CPU_CSR_UHWLP_STATE) {
+        if (!riscv_cpu_cfg(env)->ext_xesploop) {
+            return RISCV_EXCP_ILLEGAL_INST;
+        }
+        if (env->priv == PRV_U && !(env->esp_hwlp.state & ESP_CPU_HWLP_URW)) {
+            return RISCV_EXCP_ILLEGAL_INST;
+        }
+        if (csrno == ESP_CPU_CSR_UHWLP_STATE) {
+            *ret_value = env->esp_hwlp.state & ESP_CPU_COPROC_STATE_MASK;
+        } else {
+            if ((env->esp_hwlp.state & ESP_CPU_COPROC_STATE_MASK) == 0) {
+                env->esp_ext_ill_pending = ESP_CPU_EXT_ILL_RSN_HWLP;
+                return RISCV_EXCP_ILLEGAL_INST;
+            }
+            int idx = csrno - ESP_CPU_CSR_ULOOP0_START;
+            int loop = idx / 3;
+            switch (idx % 3) {
+            case 0:
+                *ret_value = env->esp_hwlp.start[loop];
+                break;
+            case 1:
+                *ret_value = env->esp_hwlp.end[loop];
+                break;
+            default:
+                *ret_value = env->esp_hwlp.count[loop];
+                break;
+            }
+        }
     } else if (csrno >= ESP_CPU_CSR_MHCR_FIRST && csrno <= ESP_CPU_CSR_MHCR_LAST) {
         *ret_value = s->mhcr[csrno - ESP_CPU_CSR_MHCR_FIRST];
     } else if (csrno == ESP_CPU_CSR_MEXSTATUS) {
@@ -258,9 +324,18 @@ static RISCVException esp_cpu_csr_read(CPURISCVState *env, int csrno, target_ulo
     } else if (csrno == ESP_CPU_CSR_MINTSTATUS) {
         *ret_value = s->mintstatus;
     } else if (csrno == ESP_CPU_CSR_HWLP_STATE) {
-        *ret_value = s->hwlp_state;
+        *ret_value = env->esp_hwlp.state;
     } else if (csrno == ESP_CPU_CSR_PIE_STATE) {
-        *ret_value = s->pie_state;
+        const RISCVCPUConfig *cfg = riscv_cpu_cfg(env);
+        if (cfg->ext_xespv2p2) {
+            *ret_value = (2U << 28) | (2U << 24) |
+                         (env->esp_pie.state & ESP_CPU_COPROC_STATE_MASK);
+        } else if (cfg->ext_xespv2p1) {
+            *ret_value = (2U << 28) | (1U << 24) |
+                         (env->esp_pie.state & ESP_CPU_COPROC_STATE_MASK);
+        } else {
+            *ret_value = 0;
+        }
     } else if (csrno == ESP_CPU_CSR_DSP_STATE) {
         *ret_value = s->dsp_state;
     } else if (csrno == ESP_CPU_CSR_DSP_XACC_L) {
@@ -306,6 +381,60 @@ static RISCVException esp_cpu_csr_write(CPURISCVState *env, int csrno, target_ul
         s->pmpcfg_hi[csrno - ESP_CPU_CSR_PMPCFG4] = (uint32_t)new_value;
     } else if (csrno >= ESP_CPU_CSR_PMPADDR16 && csrno <= ESP_CPU_CSR_PMPADDR31) {
         s->pmpaddr_hi[csrno - ESP_CPU_CSR_PMPADDR16] = (uint32_t)new_value;
+    } else if (csrno >= ESP_CPU_CSR_LOOP0_START &&
+               csrno <= ESP_CPU_CSR_LOOP1_COUNT &&
+               riscv_cpu_cfg(env)->ext_xesploop) {
+        if ((env->esp_hwlp.state & ESP_CPU_COPROC_STATE_MASK) == 0) {
+            env->esp_ext_ill_pending = ESP_CPU_EXT_ILL_RSN_HWLP;
+            return RISCV_EXCP_ILLEGAL_INST;
+        }
+        int idx = csrno - ESP_CPU_CSR_LOOP0_START;
+        int loop = idx / 3;
+        switch (idx % 3) {
+        case 0:
+            env->esp_hwlp.start[loop] = (uint32_t)new_value;
+            break;
+        case 1:
+            env->esp_hwlp.end[loop] = (uint32_t)new_value;
+            break;
+        default:
+            env->esp_hwlp.count[loop] = (uint32_t)new_value &
+                                        ESP_CPU_HWLP_COUNT_MASK;
+            break;
+        }
+        env->esp_hwlp.state = (env->esp_hwlp.state & ~ESP_CPU_COPROC_STATE_MASK) | 3;
+    } else if (csrno >= ESP_CPU_CSR_ULOOP0_START &&
+               csrno <= ESP_CPU_CSR_UHWLP_STATE) {
+        if (!riscv_cpu_cfg(env)->ext_xesploop) {
+            return RISCV_EXCP_ILLEGAL_INST;
+        }
+        if (env->priv == PRV_U && !(env->esp_hwlp.state & ESP_CPU_HWLP_URW)) {
+            return RISCV_EXCP_ILLEGAL_INST;
+        }
+        if (csrno == ESP_CPU_CSR_UHWLP_STATE) {
+            env->esp_hwlp.state = (env->esp_hwlp.state & ~ESP_CPU_COPROC_STATE_MASK) |
+                                  ((uint32_t)new_value & ESP_CPU_COPROC_STATE_MASK);
+        } else {
+            if ((env->esp_hwlp.state & ESP_CPU_COPROC_STATE_MASK) == 0) {
+                env->esp_ext_ill_pending = ESP_CPU_EXT_ILL_RSN_HWLP;
+                return RISCV_EXCP_ILLEGAL_INST;
+            }
+            int idx = csrno - ESP_CPU_CSR_ULOOP0_START;
+            int loop = idx / 3;
+            switch (idx % 3) {
+            case 0:
+                env->esp_hwlp.start[loop] = (uint32_t)new_value;
+                break;
+            case 1:
+                env->esp_hwlp.end[loop] = (uint32_t)new_value;
+                break;
+            default:
+                env->esp_hwlp.count[loop] = (uint32_t)new_value &
+                                            ESP_CPU_HWLP_COUNT_MASK;
+                break;
+            }
+            env->esp_hwlp.state = (env->esp_hwlp.state & ~ESP_CPU_COPROC_STATE_MASK) | 3;
+        }
     } else if (csrno >= ESP_CPU_CSR_MHCR_FIRST && csrno <= ESP_CPU_CSR_MHCR_LAST) {
         s->mhcr[csrno - ESP_CPU_CSR_MHCR_FIRST] = (uint32_t)new_value;
     } else if (csrno == ESP_CPU_CSR_MEXSTATUS) {
@@ -338,9 +467,11 @@ static RISCVException esp_cpu_csr_write(CPURISCVState *env, int csrno, target_ul
     } else if (csrno == ESP_CPU_CSR_MINTSTATUS) {
         s->mintstatus = new_value;
     } else if (csrno == ESP_CPU_CSR_HWLP_STATE) {
-        s->hwlp_state = new_value & ESP_CPU_COPROC_STATE_MASK;
+        env->esp_hwlp.state = (uint32_t)new_value & ESP_CPU_HWLP_STATE_MASK;
     } else if (csrno == ESP_CPU_CSR_PIE_STATE) {
-        s->pie_state = new_value & ESP_CPU_COPROC_STATE_MASK;
+        if (has_xespv_p(riscv_cpu_cfg(env))) {
+            env->esp_pie.state = (uint32_t)new_value & ESP_CPU_COPROC_STATE_MASK;
+        }
     } else if (csrno == ESP_CPU_CSR_DSP_STATE) {
         s->dsp_state = (uint32_t)new_value;
     } else if (csrno == ESP_CPU_CSR_DSP_XACC_L) {
@@ -681,11 +812,15 @@ static void esp_cpu_do_interrupt(CPUState *cs)
     CPURISCVState *env = &cpu->parent_obj.env;
     const bool semihost = cs->exception_index == RISCV_EXCP_SEMIHOST;
 
-    /* IDF enables the FPU lazily, based on the reason in CSR 0x7f0 */
-    if (cs->exception_index == RISCV_EXCP_ILLEGAL_INST &&
-        get_field(env->mstatus, MSTATUS_FS) == EXT_STATUS_DISABLED &&
-        esp_cpu_insn_is_fpu(env->bins)) {
-        cpu->ext_ill |= ESP_CPU_EXT_ILL_RSN_FPU;
+    /* IDF enables FPU/HWLP/PIE lazily, based on the reason in CSR 0x7f0 */
+    if (cs->exception_index == RISCV_EXCP_ILLEGAL_INST) {
+        if (env->esp_ext_ill_pending) {
+            cpu->ext_ill |= env->esp_ext_ill_pending;
+            env->esp_ext_ill_pending = 0;
+        } else if (get_field(env->mstatus, MSTATUS_FS) == EXT_STATUS_DISABLED &&
+                   esp_cpu_insn_is_fpu(env->bins)) {
+            cpu->ext_ill |= ESP_CPU_EXT_ILL_RSN_FPU;
+        }
     }
 
     riscv_cpu_do_interrupt(cs);
@@ -866,8 +1001,10 @@ static void esp_cpu_reset(void *opaque)
     memset(cpu->pmpaddr_hi, 0, sizeof(cpu->pmpaddr_hi));
     memset(cpu->mhcr, 0, sizeof(cpu->mhcr));
     cpu->mexstatus = 0;
-    cpu->hwlp_state = 0;
-    cpu->pie_state = 0;
+    memset(&cpu->parent_obj.env.esp_hwlp, 0, sizeof(cpu->parent_obj.env.esp_hwlp));
+    memset(&cpu->parent_obj.env.esp_pie, 0, sizeof(cpu->parent_obj.env.esp_pie));
+    cpu->parent_obj.env.esp_pie.cfg = ESP_PIE_CFG_RESET;
+    cpu->parent_obj.env.esp_ext_ill_pending = 0;
     cpu->dsp_state = 0;
     cpu->dsp_xacc_l = 0;
     cpu->dsp_xacc_h = 0;
@@ -1056,10 +1193,13 @@ static void esp_cpu_init(Object *obj)
     riscv_set_csr_ops(ESP_CPU_CSR_SINTSTATUS,   &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_MINTSTATUS,   &esp_cpu_csr_ops);
 
-    /* Coprocessor state CSRs (ESP32-P4).  Always registered; other SOCs never
-     * touch them. */
+    /* Coprocessor state CSRs (ESP32-P4 / ESP32-S31).  Always registered; other
+     * SOCs never touch them. */
     riscv_set_csr_ops(ESP_CPU_CSR_HWLP_STATE, &esp_cpu_csr_ops);
     riscv_set_csr_ops(ESP_CPU_CSR_PIE_STATE,  &esp_cpu_csr_ops);
+    for (int i = ESP_CPU_CSR_ULOOP0_START; i <= ESP_CPU_CSR_UHWLP_STATE; i++) {
+        riscv_set_csr_ops(i, &esp_cpu_csr_ops);
+    }
 
     /* DSP extension CSRs (ESP32-H4 / P4).  Always registered; non-DSP SOCs
      * never touch them.  Default state 0 (Off) lets ISR probes skip the

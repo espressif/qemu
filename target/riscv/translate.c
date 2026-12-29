@@ -121,6 +121,8 @@ typedef struct DisasContext {
     bool fcfi_lp_expected;
     /* zicfiss extension, if shadow stack was enabled during TB gen */
     bool bcfi_enabled;
+    /* Espressif hardware loop active in current TB */
+    bool esp_hwlp_active;
 } DisasContext;
 
 static inline bool has_ext(DisasContext *ctx, uint32_t ext)
@@ -782,6 +784,11 @@ static int ex_sreg_register(DisasContext *ctx, int reg)
     return reg < 2 ? reg + 8 : reg + 16;
 }
 
+static int ex_esp_gpr4(DisasContext *ctx, int r)
+{
+    return ((r & 8) << 1) | 8 | (r & 7);
+}
+
 static int ex_rvc_shiftli(DisasContext *ctx, int imm)
 {
     /* For RV128 a shamt of 0 means a shift by 64. */
@@ -1165,6 +1172,10 @@ static uint32_t opcode_at(DisasContextBase *dcbase, target_ulong pc)
 
 /* Include decoders for factored-out extensions */
 #include "decode-XVentanaCondOps.c.inc"
+#include "decode-xesploop.c.inc"
+#include "decode-xespv2p2.c.inc"
+#include "insn_trans/trans_esp_hwlp.c.inc"
+#include "insn_trans/trans_esp_pie.c.inc"
 
 /* The specification allows for longer insns, but not supported by qemu. */
 #define MAX_INSN_LEN  4
@@ -1178,6 +1189,8 @@ const RISCVDecoder decoder_table[] = {
     { always_true_p, decode_insn32 },
     { has_xthead_p, decode_xthead},
     { has_XVentanaCondOps_p, decode_XVentanaCodeOps},
+    { has_xesploop_p, decode_xesploop },
+    { has_xespv2p2_p, decode_xespv2p2 },
 };
 
 const size_t decoder_table_size = ARRAY_SIZE(decoder_table);
@@ -1252,6 +1265,7 @@ static void riscv_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->bcfi_enabled = FIELD_EX32(tb_flags, TB_FLAGS, BCFI_ENABLED);
     ctx->fcfi_lp_expected = FIELD_EX32(tb_flags, TB_FLAGS, FCFI_LP_EXPECTED);
     ctx->fcfi_enabled = FIELD_EX32(tb_flags, TB_FLAGS, FCFI_ENABLED);
+    ctx->esp_hwlp_active = FIELD_EX32(tb_flags, TB_FLAGS, ESP_HWLP_ACTIVE);
     ctx->zero = tcg_constant_tl(0);
     ctx->virt_inst_excp = false;
     ctx->decoders = cpu->decoders;
@@ -1283,6 +1297,10 @@ static void riscv_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
     ctx->ol = ctx->xl;
     decode_opc(env, ctx, opcode16);
     ctx->base.pc_next += ctx->cur_insn_len;
+
+    if (ctx->esp_hwlp_active && ctx->base.is_jmp == DISAS_NEXT) {
+        gen_esp_hwlp_check(ctx);
+    }
 
     /*
      * If 'fcfi_lp_expected' is still true after processing the instruction,

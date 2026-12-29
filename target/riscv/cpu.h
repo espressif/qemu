@@ -194,6 +194,40 @@ typedef struct PMUFixedCtrState {
         uint64_t counter_virt_prev[2];
 } PMUFixedCtrState;
 
+/* Espressif Hardware Loop (Xesploop) state */
+typedef struct ESPHWLPState {
+    uint32_t start[2];
+    uint32_t end[2];
+    uint32_t count[2];
+    /* mhwloop_state_reg: [1:0]=STATE (0=OFF,1=INIT,2=CLEAN,3=DIRTY), [2]=URW */
+    uint32_t state;
+} ESPHWLPState;
+
+/*
+ * Espressif Processor Instruction Extension (PIE / Xespv) state.
+ * Backing storage is sized for 256-bit vectors (ESP_PIE_MAX_VLEN_BYTES = 32)
+ * so future 256-bit PIE versions (e.g. Xespv3p0) can reuse the same state
+ * layout while 128-bit versions (Xespv2p1/Xespv2p2) use the lower half.
+ */
+#define ESP_PIE_NUM_Q_REGS     8
+#define ESP_PIE_MAX_VLEN_BYTES 32
+/* Hardware reset value of PIE CFG register: mis_st[0]=1, mis_ld[1]=0. */
+#define ESP_PIE_CFG_RESET      0x00000001U
+
+typedef struct ESPPIEState {
+    uint8_t q[ESP_PIE_NUM_Q_REGS][ESP_PIE_MAX_VLEN_BYTES] QEMU_ALIGNED(16);
+    uint8_t qacc_l[ESP_PIE_MAX_VLEN_BYTES * 2] QEMU_ALIGNED(16);
+    uint8_t qacc_h[ESP_PIE_MAX_VLEN_BYTES * 2] QEMU_ALIGNED(16);
+    uint8_t ua_state[ESP_PIE_MAX_VLEN_BYTES] QEMU_ALIGNED(16);
+    int64_t xacc;          /* 40-bit signed accumulator */
+    uint32_t sar;          /* 6-bit Shift Amount Register (bits) */
+    uint32_t sar_byte;     /* 4-bit (v2.x) / 5-bit (v3.0) byte shift register */
+    uint32_t fft_bit_width;/* 4-bit FFT bit-reverse width */
+    uint32_t cfg;          /* CFG: mis_st[0], mis_ld[1], vxsat[2], rm_exc[3], vxrm[7:4] */
+    uint32_t perf;         /* 32-bit performance counter */
+    uint32_t state;        /* mext_pie_status: [1:0]=STATE */
+} ESPPIEState;
+
 struct CPUArchState {
     target_ulong gpr[32];
     target_ulong gprh[32]; /* 64 top bits of the 128-bit registers */
@@ -481,6 +515,11 @@ struct CPUArchState {
     target_ulong cur_pmmask;
     target_ulong cur_pmbase;
 
+    /* Espressif Xesploop and PIE coprocessor state */
+    ESPHWLPState esp_hwlp;
+    ESPPIEState esp_pie;
+    uint32_t esp_ext_ill_pending;
+
     /* Fields from here on are preserved across CPU reset. */
     QEMUTimer *stimer; /* Internal timer for S-mode interrupt */
     QEMUTimer *vstimer; /* Internal timer for VS-mode interrupt */
@@ -648,6 +687,8 @@ FIELD(TB_FLAGS, FCFI_ENABLED, 28, 1)
 FIELD(TB_FLAGS, FCFI_LP_EXPECTED, 29, 1)
 /* zicfiss needs a TB flag so that correct TB is located based on tb flags */
 FIELD(TB_FLAGS, BCFI_ENABLED, 30, 1)
+/* Espressif Xesploop active (enabled and at least one loop counter > 0) */
+FIELD(TB_FLAGS, ESP_HWLP_ACTIVE, 31, 1)
 
 #ifdef TARGET_RISCV32
 #define riscv_cpu_mxl(env)  ((void)(env), MXL_RV32)

@@ -1,0 +1,26 @@
+#
+# Espressif Hardware Loop Extension (Xesploop) instruction encodings
+#
+# Reference: P4_HWLP_ENCODING_V1.0.0_ref.csv / ESP32-P4 & ESP32-S31 TRM
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+
+%lp_id          7:1
+%lp_rs1         15:5
+%lp_count12     20:12
+%lp_off12       20:12 !function=ex_shift_1
+%lp_off9        8:4 15:5 !function=ex_shift_1
+
+&esp_lp_setupi  id count off
+&esp_lp_setup   id rs1 off
+&esp_lp_off     id off
+&esp_lp_counti  id count
+&esp_lp_count   id rs1
+
+esp_lp_setupi   ............ ..... 101 .... . 0101011 &esp_lp_setupi id=%lp_id count=%lp_count12 off=%lp_off9
+esp_lp_setup    ............ ..... 100 ---- . 0101011 &esp_lp_setup  id=%lp_id rs1=%lp_rs1 off=%lp_off12
+esp_lp_starti   ............ ----- 000 ---- . 0101011 &esp_lp_off    id=%lp_id off=%lp_off12
+esp_lp_endi     ............ ----- 001 ---- . 0101011 &esp_lp_off    id=%lp_id off=%lp_off12
+esp_lp_counti   ............ ----- 011 ---- . 0101011 &esp_lp_counti id=%lp_id count=%lp_count12
+esp_lp_count    ------------ ..... 010 ---- . 0101011 &esp_lp_count  id=%lp_id rs1=%lp_rs1

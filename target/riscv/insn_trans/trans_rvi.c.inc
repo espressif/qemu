@@ -891,7 +891,15 @@ static bool do_csr_post(DisasContext *ctx)
     /* The helper may raise ILLEGAL_INSN -- record binv for unwind. */
     decode_save_opc(ctx, 0);
     /* We may have changed important cpu state -- exit to main loop. */
-    gen_update_pc(ctx, ctx->cur_insn_len);
+    if (ctx->esp_hwlp_active) {
+        TCGv cur_pc = tcg_temp_new();
+        TCGv next_pc = tcg_temp_new();
+        gen_pc_plus_diff(cur_pc, ctx, 0);
+        gen_pc_plus_diff(next_pc, ctx, ctx->cur_insn_len);
+        gen_helper_esp_hwlp_step(cpu_pc, tcg_env, cur_pc, next_pc);
+    } else {
+        gen_update_pc(ctx, ctx->cur_insn_len);
+    }
     exit_tb(ctx);
     ctx->base.is_jmp = DISAS_NORETURN;
     return true;

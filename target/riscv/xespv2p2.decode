@@ -1,0 +1,848 @@
+#
+# Espressif Processor Instruction Extension v2.2 (Xespv2p2) instruction encodings
+#
+# Auto-generated from RV_PIE_ENCODING_V2.2.0_ref.csv (ESP32-S31 & ESP32-P4 v3+).
+# Maps all 355 Xespv2p2 encodings onto version-independent trans_esp_* handlers.
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+
+# Extracted bitfields
+%ef_0     29:3
+%ef_1     26:3
+%ef_2     16:1
+%ef_3     10:3
+%ef_4     18:1 15:3 !function=ex_esp_gpr4
+%ef_5     19:s4 !function=ex_shift_4
+%ef_6     23:1
+%ef_7     23:1 20:3 !function=ex_esp_gpr4
+%ef_8     19:1
+%ef_9     15:1
+%ef_10    19:s2 8:2 !function=ex_shift_4
+%ef_11    21:1
+%ef_12    8:1
+%ef_13    20:1
+%ef_14    15:4
+%ef_15    19:4
+%ef_16    7:3
+%ef_17    17:1
+%ef_18    15:2
+%ef_19    19:1 13:2
+%ef_20    22:1
+%ef_21    20:2
+%ef_22    19:1 24:2
+%ef_23    10:1 7:3 !function=ex_esp_gpr4
+%ef_24    20:3
+%ef_25    15:1 11:2
+%ef_26    19:3
+%ef_27    16:3
+%ef_28    24:1
+%ef_29    26:1
+%ef_30    7:5
+%ef_31    15:5
+%ef_32    20:5
+%ef_33    7:4
+%ef_34    22:1 18:1
+%ef_35    9:2
+%ef_36    14:1
+%ef_37    13:1
+%ef_38    25:1
+%ef_39    24:1 19:1 14:1
+%ef_40    24:1 19:1
+%ef_41    13:2
+%ef_42    18:1
+%ef_43    12:1
+%ef_44    10:2
+%ef_45    31:1
+%ef_46    26:s6 8:2 !function=ex_shift_4
+%ef_47    26:s3 21:3 11:2 !function=ex_shift_3
+%ef_48    26:s1 21:3 9:4 !function=ex_shift_4
+%ef_49    26:s6 8:2 !function=ex_shift_1
+%ef_50    26:s6 8:2 !function=ex_shift_2
+%ef_51    26:s6 8:2
+%ef_52    26:s1 21:3 !function=ex_shift_4
+%ef_53    26:s2 21:3 10:3 !function=ex_shift_4
+%ef_54    21:2
+%ef_55    20:1 8:2
+%ef_56    26:s5 7:3 !function=ex_shift_4
+%ef_57    26:s4 23:1 7:3 !function=ex_shift_3
+%ef_58    29:2 9:2
+%ef_59    29:s3 20:4 9:1 !function=ex_shift_4
+%ef_60    29:1
+%ef_61    26:1 21:2
+%ef_62    27:1
+%ef_63    20:1 17:2
+%ef_64    20:2 18:1
+%ef_65    24:1 21:2
+%ef_66    26:s2 21:3 10:3 !function=ex_shift_3
+
+# Shared semantic argument sets
+&esp_addsubx              is_sub rd rs1 rs2 sh
+&esp_cmul                 ew is_signed mem qu qx qy qz rm rs1 sat sel
+&esp_fft_ams_ld           mode qu qv qw qx qy qz rs1 sat sel
+&esp_fft_ams_st_incp      qu qw qx qy qz rs1 rs2 sat sel
+&esp_fft_bitrev           qv rs1
+&esp_fft_cmul_ld_xp       qu qx qy qz rs1 rs2 sat sel
+&esp_fft_cmul_st_xp       qu qx qy rs1 rs2 sat sel4 sel8 upd
+&esp_fft_r2bf             qv qx qy qz sat sel
+&esp_fft_r2bf_st_incp     qx qy qz rs1 sat sel
+&esp_fft_vst_r32_decp     qu rs1 sel
+&esp_ld_usar              imm is_xp qu rs1 rs2
+&esp_ld_xacc_ip           imm rs1
+&esp_ldqa                 ew imm is_signed is_xp rs1 rs2
+&esp_ldstxq_32            is_st qu qw rs1 sel4 sel8
+&esp_mov_qacc             ew is_signed qu
+&esp_movi_a               ew qy rd sel
+&esp_movi_q               ew qy rs1 sel
+&esp_movx_r               rd reg rs1
+&esp_movx_w               reg rs1
+&esp_qacc_ldst            imm is_st qtr rs1
+&esp_sat                  rd rs1 rs2
+&esp_slrci_2q             is_right qw qy sel
+&esp_slrcxxp_2q           is_right qw qy rs1 rs2
+&esp_src_q                qup qw qy qz
+&esp_src_q_ld             imm is_xp qu qw qy rs1 rs2
+&esp_srcmb                ew is_signed is_vec qu qw rm rs1 sat
+&esp_srcq_st_incp         qw qy rs1
+&esp_srs_xacc             is_signed rd rm rs1 sat
+&esp_st_xacc_ip           imm is_signed rs1
+&esp_ua_state_ldst        imm is_st rs1
+&esp_vabs                 ew qv qy
+&esp_vaddsub              ew is_signed is_sub mem qu qv qx qy rs1 sat
+&esp_vbit                 op qx qy qz
+&esp_vclamp_s16           qx qz sel
+&esp_vcmp                 cmp_op ew is_signed qx qy qz
+&esp_vcmulas              ew imm is_hi mem qu qx qy rs1 rs2 sat
+&esp_vext                 ew is_signed qv qw qz
+&esp_vldbc                ew imm is_xp qu rs1 rs2
+&esp_vldext               ew imm is_signed is_xp qu qz rs1 rs2
+&esp_vldhbc_16_incp       qu qz rs1
+&esp_vldst                imm is_st is_xp kind qu rs1 rs2
+&esp_vminmax              ew is_min is_signed mem qu qx qy qz rs1
+&esp_vminmax_a            ew is_min is_signed qw rd
+&esp_vmul                 ew is_signed mem qu qx qy qz rm rs1 sat
+&esp_vmul_wide            ew qv qx qy qz rm
+&esp_vmulas               ew imm is_signed is_xacc mem qu qx qy rs1 rs2 sat
+&esp_vprelu               ew qx qy qz rm rs1 sat
+&esp_vrelu                ew qy rm rs1 rs2 sat
+&esp_vsaddsub             ew is_signed is_sub qv qx rs1 sat
+&esp_vsat                 ew is_signed qx qz rs1 rs2
+&esp_vshiftd              ew is_right qu qw qy rm sat
+&esp_vsl_32               is_signed qu qy sat
+&esp_vsmulas              ew is_signed mem qu qx qy rs1 sat sel
+&esp_vsr_32               is_signed qu qy rm
+&esp_vzip                 ew is_unzip qx qy
+&esp_vzipt                ew is_unzip qw qx qy
+&esp_zero_q               qz
+
+# Xespv2p2 instructions (355 total)
+# ESP.VCMULAS.S16.QACC_H
+esp_vcmulas              ......1- 1-0--11. 101--0-0 -0011011 &esp_vcmulas ew=1 imm=0 is_hi=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_2
+# ESP.VCMULAS.S16.QACC_H.LD.IP
+esp_vcmulas              ......11 ........ .01...1- 10011111 &esp_vcmulas ew=1 imm=%ef_5 is_hi=1 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_6
+# ESP.VCMULAS.S16.QACC_H.LD.XP
+esp_vcmulas              ......11 ........ .10...11 10011111 &esp_vcmulas ew=1 imm=0 is_hi=1 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_8
+# ESP.VCMULAS.S16.QACC_L
+esp_vcmulas              ......1- 1-0--01. 101--0-0 -0011011 &esp_vcmulas ew=1 imm=0 is_hi=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_2
+# ESP.VCMULAS.S16.QACC_L.LD.IP
+esp_vcmulas              ......01 ........ .01...1- 10011111 &esp_vcmulas ew=1 imm=%ef_5 is_hi=0 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_6
+# ESP.VCMULAS.S16.QACC_L.LD.XP
+esp_vcmulas              ......01 ........ .10...11 10011111 &esp_vcmulas ew=1 imm=0 is_hi=0 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_8
+# ESP.VCMULAS.S8.QACC_H
+esp_vcmulas              ......1- 1-0--10. 101--0-0 -0011011 &esp_vcmulas ew=0 imm=0 is_hi=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_2
+# ESP.VCMULAS.S8.QACC_H.LD.IP
+esp_vcmulas              ......10 ........ .01...1- 10011111 &esp_vcmulas ew=0 imm=%ef_5 is_hi=1 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_6
+# ESP.VCMULAS.S8.QACC_H.LD.XP
+esp_vcmulas              ......10 ........ .10...11 10011111 &esp_vcmulas ew=0 imm=0 is_hi=1 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_8
+# ESP.VCMULAS.S8.QACC_L
+esp_vcmulas              ......1- 1-0--00. 101--0-0 -0011011 &esp_vcmulas ew=0 imm=0 is_hi=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_2
+# ESP.VCMULAS.S8.QACC_L.LD.IP
+esp_vcmulas              ......00 ........ .01...1- 10011111 &esp_vcmulas ew=0 imm=%ef_5 is_hi=0 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_6
+# ESP.VCMULAS.S8.QACC_L.LD.XP
+esp_vcmulas              ......00 ........ .10...11 10011111 &esp_vcmulas ew=0 imm=0 is_hi=0 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_8
+# ESP.VMULAS.S16.QACC
+esp_vmulas               ......1- 101--111 .01--0-0 -0011011 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.S16.QACC.LD.IP
+esp_vmulas               ......10 11...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=1 is_xacc=0 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S16.QACC.LD.XP
+esp_vmulas               ......10 ....1... .01...1. 00011111 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=0 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S16.QACC.ST.IP
+esp_vmulas               ......11 11...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=1 is_xacc=0 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S16.QACC.ST.XP
+esp_vmulas               ......11 ....1... .01...1. 00011111 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=0 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S16.XACC
+esp_vmulas               ......1- 101--011 .01--0-0 -0011011 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.S16.XACC.LD.IP
+esp_vmulas               ......00 11...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=1 is_xacc=1 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S16.XACC.LD.XP
+esp_vmulas               ......00 ....1... .01...1. 00011111 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=1 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S16.XACC.ST.IP
+esp_vmulas               ......01 11...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=1 is_xacc=1 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S16.XACC.ST.XP
+esp_vmulas               ......01 ....1... .01...1. 00011111 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=1 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S8.QACC
+esp_vmulas               ......1- 101--101 .01--0-0 -0011011 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.S8.QACC.LD.IP
+esp_vmulas               ......10 01...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=1 is_xacc=0 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S8.QACC.LD.XP
+esp_vmulas               ......10 ....0... .01...1. 00011111 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=0 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S8.QACC.ST.IP
+esp_vmulas               ......11 01...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=1 is_xacc=0 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S8.QACC.ST.XP
+esp_vmulas               ......11 ....0... .01...1. 00011111 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=0 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S8.XACC
+esp_vmulas               ......1- 101--001 .01--0-0 -0011011 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.S8.XACC.LD.IP
+esp_vmulas               ......00 01...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=1 is_xacc=1 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S8.XACC.LD.XP
+esp_vmulas               ......00 ....0... .01...1. 00011111 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=1 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S8.XACC.ST.IP
+esp_vmulas               ......01 01...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=1 is_xacc=1 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S8.XACC.ST.XP
+esp_vmulas               ......01 ....0... .01...1. 00011111 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=1 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U16.QACC
+esp_vmulas               ......1- 101--110 .01--0-0 -0011011 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.U16.QACC.LD.IP
+esp_vmulas               ......10 10...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=0 is_xacc=0 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U16.QACC.LD.XP
+esp_vmulas               ......10 ....1... .01...0. 00011111 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=0 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U16.QACC.ST.IP
+esp_vmulas               ......11 10...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=0 is_xacc=0 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U16.QACC.ST.XP
+esp_vmulas               ......11 ....1... .01...0. 00011111 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=0 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U16.XACC
+esp_vmulas               ......1- 101--010 .01--0-0 -0011011 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.U16.XACC.LD.IP
+esp_vmulas               ......00 10...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=0 is_xacc=1 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U16.XACC.LD.XP
+esp_vmulas               ......00 ....1... .01...0. 00011111 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=1 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U16.XACC.ST.IP
+esp_vmulas               ......01 10...... .11..... 00011111 &esp_vmulas ew=1 imm=%ef_10 is_signed=0 is_xacc=1 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U16.XACC.ST.XP
+esp_vmulas               ......01 ....1... .01...0. 00011111 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=1 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U8.QACC
+esp_vmulas               ......1- 101--100 .01--0-0 -0011011 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.U8.QACC.LD.IP
+esp_vmulas               ......10 00...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=0 is_xacc=0 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U8.QACC.LD.XP
+esp_vmulas               ......10 ....0... .01...0. 00011111 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=0 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U8.QACC.ST.IP
+esp_vmulas               ......11 00...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=0 is_xacc=0 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U8.QACC.ST.XP
+esp_vmulas               ......11 ....0... .01...0. 00011111 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=0 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U8.XACC
+esp_vmulas               ......1- 101--000 .01--0-0 -0011011 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 rs2=0 sat=%ef_9
+# ESP.VMULAS.U8.XACC.LD.IP
+esp_vmulas               ......00 00...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=0 is_xacc=1 mem=3 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U8.XACC.LD.XP
+esp_vmulas               ......00 ....0... .01...0. 00011111 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=1 mem=4 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.U8.XACC.ST.IP
+esp_vmulas               ......01 00...... .11..... 00011111 &esp_vmulas ew=0 imm=%ef_10 is_signed=0 is_xacc=1 mem=5 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U8.XACC.ST.XP
+esp_vmulas               ......01 ....0... .01...0. 00011111 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=1 mem=6 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_12
+# ESP.VMULAS.S16.QACC.LDBC.INCP
+esp_vmulas               ......-- 11.--... .11...-0 10011111 &esp_vmulas ew=1 imm=0 is_signed=1 is_xacc=0 mem=7 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.S8.QACC.LDBC.INCP
+esp_vmulas               ......-- 01.--... .11...-0 10011111 &esp_vmulas ew=0 imm=0 is_signed=1 is_xacc=0 mem=7 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U16.QACC.LDBC.INCP
+esp_vmulas               ......-- 10.--... .11...-0 10011111 &esp_vmulas ew=1 imm=0 is_signed=0 is_xacc=0 mem=7 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VMULAS.U8.QACC.LDBC.INCP
+esp_vmulas               ......-- 00.--... .11...-0 10011111 &esp_vmulas ew=0 imm=0 is_signed=0 is_xacc=0 mem=7 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=0 sat=%ef_11
+# ESP.VSMULAS.S16.QACC
+esp_vsmulas              ......1- 111.-... .01--1-0 -0011011 &esp_vsmulas ew=1 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_13 sel=%ef_14
+# ESP.VSMULAS.S16.QACC.LD.INCP
+esp_vsmulas              ......11 ........ .11...11 10011111 &esp_vsmulas ew=1 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_6 sel=%ef_15
+# ESP.VSMULAS.S8.QACC
+esp_vsmulas              ......1- 101.-... .01--1-0 -0011011 &esp_vsmulas ew=0 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_13 sel=%ef_14
+# ESP.VSMULAS.S8.QACC.LD.INCP
+esp_vsmulas              ......01 ........ .11...11 10011111 &esp_vsmulas ew=0 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_6 sel=%ef_15
+# ESP.VSMULAS.U16.QACC
+esp_vsmulas              ......1- 110.-... .01--1-0 -0011011 &esp_vsmulas ew=1 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_13 sel=%ef_14
+# ESP.VSMULAS.U16.QACC.LD.INCP
+esp_vsmulas              ......10 ........ .11...11 10011111 &esp_vsmulas ew=1 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_6 sel=%ef_15
+# ESP.VSMULAS.U8.QACC
+esp_vsmulas              ......1- 100.-... .01--1-0 -0011011 &esp_vsmulas ew=0 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_13 sel=%ef_14
+# ESP.VSMULAS.U8.QACC.LD.INCP
+esp_vsmulas              ......00 ........ .11...11 10011111 &esp_vsmulas ew=0 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_6 sel=%ef_15
+# ESP.CMUL.S16
+esp_cmul                 ......11 1000-1.. .00..... .0011111 &esp_cmul ew=1 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_3 rs1=0 sat=%ef_17 sel=%ef_18
+# ESP.CMUL.S16.LD.INCP
+esp_cmul                 ......01 1....... ........ .1111011 &esp_cmul ew=1 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.S16.ST.INCP
+esp_cmul                 ......11 1....... ........ .1111011 &esp_cmul ew=1 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.S8
+esp_cmul                 ......11 0000-1.. .00..... .0011111 &esp_cmul ew=0 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_3 rs1=0 sat=%ef_17 sel=%ef_18
+# ESP.CMUL.S8.LD.INCP
+esp_cmul                 ......00 1....... ........ .1111011 &esp_cmul ew=0 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.S8.ST.INCP
+esp_cmul                 ......10 1....... ........ .1111011 &esp_cmul ew=0 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.U16
+esp_cmul                 ......11 1000-0.. .00..... .0011111 &esp_cmul ew=1 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_3 rs1=0 sat=%ef_17 sel=%ef_18
+# ESP.CMUL.U16.LD.INCP
+esp_cmul                 ......01 0....... ........ .1111011 &esp_cmul ew=1 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.U16.ST.INCP
+esp_cmul                 ......11 0....... ........ .1111011 &esp_cmul ew=1 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.U8
+esp_cmul                 ......11 0000-0.. .00..... .0011111 &esp_cmul ew=0 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_3 rs1=0 sat=%ef_17 sel=%ef_18
+# ESP.CMUL.U8.LD.INCP
+esp_cmul                 ......00 0....... ........ .1111011 &esp_cmul ew=0 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.CMUL.U8.ST.INCP
+esp_cmul                 ......10 0....... ........ .1111011 &esp_cmul ew=0 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_19 rs1=%ef_4 sat=%ef_20 sel=%ef_21
+# ESP.MAX.S16.A
+esp_vminmax_a            1100--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=1 is_min=0 is_signed=1 qw=%ef_22 rd=%ef_23
+# ESP.MAX.S32.A
+esp_vminmax_a            1-10--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=2 is_min=0 is_signed=1 qw=%ef_22 rd=%ef_23
+# ESP.MAX.S8.A
+esp_vminmax_a            0100--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=0 is_min=0 is_signed=1 qw=%ef_22 rd=%ef_23
+# ESP.MAX.U16.A
+esp_vminmax_a            1000--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=1 is_min=0 is_signed=0 qw=%ef_22 rd=%ef_23
+# ESP.MAX.U32.A
+esp_vminmax_a            0-10--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=2 is_min=0 is_signed=0 qw=%ef_22 rd=%ef_23
+# ESP.MAX.U8.A
+esp_vminmax_a            0000--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=0 is_min=0 is_signed=0 qw=%ef_22 rd=%ef_23
+# ESP.MIN.S16.A
+esp_vminmax_a            1101--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=1 is_min=1 is_signed=1 qw=%ef_22 rd=%ef_23
+# ESP.MIN.S32.A
+esp_vminmax_a            1-11--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=2 is_min=1 is_signed=1 qw=%ef_22 rd=%ef_23
+# ESP.MIN.S8.A
+esp_vminmax_a            0101--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=0 is_min=1 is_signed=1 qw=%ef_22 rd=%ef_23
+# ESP.MIN.U16.A
+esp_vminmax_a            1001--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=1 is_min=1 is_signed=0 qw=%ef_22 rd=%ef_23
+# ESP.MIN.U32.A
+esp_vminmax_a            0-11--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=2 is_min=1 is_signed=0 qw=%ef_22 rd=%ef_23
+# ESP.MIN.U8.A
+esp_vminmax_a            0001--.. 00--.0-- -01--... .0011011 &esp_vminmax_a ew=0 is_min=1 is_signed=0 qw=%ef_22 rd=%ef_23
+# ESP.VABS.16
+esp_vabs                 0--...-- -...-10- -100--1- -0011011 &esp_vabs ew=1 qv=%ef_24 qy=%ef_1
+# ESP.VABS.32
+esp_vabs                 0--...-- -...--1- -100--1- -0011011 &esp_vabs ew=2 qv=%ef_24 qy=%ef_1
+# ESP.VABS.8
+esp_vabs                 0--...-- -...-00- -100--1- -0011011 &esp_vabs ew=0 qv=%ef_24 qy=%ef_1
+# ESP.VADD.S16
+esp_vaddsub              ......1- 1...-11. 001--011 -0011011 &esp_vaddsub ew=1 is_signed=1 is_sub=0 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VADD.S16.LD.INCP
+esp_vaddsub              ......01 1....... .10...-1 00011111 &esp_vaddsub ew=1 is_signed=1 is_sub=0 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.S16.ST.INCP
+esp_vaddsub              ......11 1....... .10...-1 00011111 &esp_vaddsub ew=1 is_signed=1 is_sub=0 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.S32
+esp_vaddsub              ......1- 1...-1.- 101--011 -0011011 &esp_vaddsub ew=2 is_signed=1 is_sub=0 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_17
+# ESP.VADD.S32.LD.INCP
+esp_vaddsub              ......01 -....... .10...00 10011111 &esp_vaddsub ew=2 is_signed=1 is_sub=0 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.S32.ST.INCP
+esp_vaddsub              ......11 -....... .10...00 10011111 &esp_vaddsub ew=2 is_signed=1 is_sub=0 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.S8
+esp_vaddsub              ......1- 1...-01. 001--011 -0011011 &esp_vaddsub ew=0 is_signed=1 is_sub=0 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VADD.S8.LD.INCP
+esp_vaddsub              ......00 1....... .10...-1 00011111 &esp_vaddsub ew=0 is_signed=1 is_sub=0 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.S8.ST.INCP
+esp_vaddsub              ......10 1....... .10...-1 00011111 &esp_vaddsub ew=0 is_signed=1 is_sub=0 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.U16
+esp_vaddsub              ......1- 1...-10. 001--011 -0011011 &esp_vaddsub ew=1 is_signed=0 is_sub=0 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VADD.U16.LD.INCP
+esp_vaddsub              ......01 0....... .10...-1 00011111 &esp_vaddsub ew=1 is_signed=0 is_sub=0 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.U16.ST.INCP
+esp_vaddsub              ......11 0....... .10...-1 00011111 &esp_vaddsub ew=1 is_signed=0 is_sub=0 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.U32
+esp_vaddsub              ......1- 1...-0.- 101--011 -0011011 &esp_vaddsub ew=2 is_signed=0 is_sub=0 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_17
+# ESP.VADD.U32.LD.INCP
+esp_vaddsub              ......00 -....... .10...00 10011111 &esp_vaddsub ew=2 is_signed=0 is_sub=0 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.U32.ST.INCP
+esp_vaddsub              ......10 -....... .10...00 10011111 &esp_vaddsub ew=2 is_signed=0 is_sub=0 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.U8
+esp_vaddsub              ......1- 1...-00. 001--011 -0011011 &esp_vaddsub ew=0 is_signed=0 is_sub=0 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VADD.U8.LD.INCP
+esp_vaddsub              ......00 0....... .10...-1 00011111 &esp_vaddsub ew=0 is_signed=0 is_sub=0 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VADD.U8.ST.INCP
+esp_vaddsub              ......10 0....... .10...-1 00011111 &esp_vaddsub ew=0 is_signed=0 is_sub=0 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VCLAMP.S16
+esp_vclamp_s16           ...0---- -----... .101--.. .0011011 &esp_vclamp_s16 qx=%ef_0 qz=%ef_16 sel=%ef_14
+# ESP.VMAX.S16
+esp_vminmax              ......11 0100-110 00011-.. .0011111 &esp_vminmax ew=1 is_min=0 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMAX.S16.LD.INCP
+esp_vminmax              ......0- 0110-... .-0..... .1011111 &esp_vminmax ew=1 is_min=0 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.S16.ST.INCP
+esp_vminmax              ......0- 1110-... .-0..... .1011111 &esp_vminmax ew=1 is_min=0 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.S32
+esp_vminmax              ......11 0100-1-1 00011-.. .0011111 &esp_vminmax ew=2 is_min=0 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMAX.S32.LD.INCP
+esp_vminmax              ......0- 01-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=0 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.S32.ST.INCP
+esp_vminmax              ......0- 11-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=0 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.S8
+esp_vminmax              ......11 0100-010 00011-.. .0011111 &esp_vminmax ew=0 is_min=0 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMAX.S8.LD.INCP
+esp_vminmax              ......0- 0010-... .-0..... .1011111 &esp_vminmax ew=0 is_min=0 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.S8.ST.INCP
+esp_vminmax              ......0- 1010-... .-0..... .1011111 &esp_vminmax ew=0 is_min=0 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.U16
+esp_vminmax              ......11 0100-100 00011-.. .0011111 &esp_vminmax ew=1 is_min=0 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMAX.U16.LD.INCP
+esp_vminmax              ......0- 0100-... .-0..... .1011111 &esp_vminmax ew=1 is_min=0 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.U16.ST.INCP
+esp_vminmax              ......0- 1100-... .-0..... .1011111 &esp_vminmax ew=1 is_min=0 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.U32
+esp_vminmax              ......11 0100-0-1 00011-.. .0011111 &esp_vminmax ew=2 is_min=0 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMAX.U32.LD.INCP
+esp_vminmax              ......0- 00-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=0 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.U32.ST.INCP
+esp_vminmax              ......0- 10-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=0 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.U8
+esp_vminmax              ......11 0100-000 00011-.. .0011111 &esp_vminmax ew=0 is_min=0 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMAX.U8.LD.INCP
+esp_vminmax              ......0- 0000-... .-0..... .1011111 &esp_vminmax ew=0 is_min=0 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMAX.U8.ST.INCP
+esp_vminmax              ......0- 1000-... .-0..... .1011111 &esp_vminmax ew=0 is_min=0 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.S16
+esp_vminmax              ......11 0100-110 10011-.. .0011111 &esp_vminmax ew=1 is_min=1 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMIN.S16.LD.INCP
+esp_vminmax              ......1- 0110-... .-0..... .1011111 &esp_vminmax ew=1 is_min=1 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.S16.ST.INCP
+esp_vminmax              ......1- 1110-... .-0..... .1011111 &esp_vminmax ew=1 is_min=1 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.S32
+esp_vminmax              ......11 0100-1-1 10011-.. .0011111 &esp_vminmax ew=2 is_min=1 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMIN.S32.LD.INCP
+esp_vminmax              ......1- 01-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=1 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.S32.ST.INCP
+esp_vminmax              ......1- 11-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=1 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.S8
+esp_vminmax              ......11 0100-010 10011-.. .0011111 &esp_vminmax ew=0 is_min=1 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMIN.S8.LD.INCP
+esp_vminmax              ......1- 0010-... .-0..... .1011111 &esp_vminmax ew=0 is_min=1 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.S8.ST.INCP
+esp_vminmax              ......1- 1010-... .-0..... .1011111 &esp_vminmax ew=0 is_min=1 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.U16
+esp_vminmax              ......11 0100-100 10011-.. .0011111 &esp_vminmax ew=1 is_min=1 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMIN.U16.LD.INCP
+esp_vminmax              ......1- 0100-... .-0..... .1011111 &esp_vminmax ew=1 is_min=1 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.U16.ST.INCP
+esp_vminmax              ......1- 1100-... .-0..... .1011111 &esp_vminmax ew=1 is_min=1 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.U32
+esp_vminmax              ......11 0100-0-1 10011-.. .0011111 &esp_vminmax ew=2 is_min=1 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMIN.U32.LD.INCP
+esp_vminmax              ......1- 00-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=1 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.U32.ST.INCP
+esp_vminmax              ......1- 10-1-... .-0..... .1011111 &esp_vminmax ew=2 is_min=1 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.U8
+esp_vminmax              ......11 0100-000 10011-.. .0011111 &esp_vminmax ew=0 is_min=1 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=0
+# ESP.VMIN.U8.LD.INCP
+esp_vminmax              ......1- 0000-... .-0..... .1011111 &esp_vminmax ew=0 is_min=1 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMIN.U8.ST.INCP
+esp_vminmax              ......1- 1000-... .-0..... .1011111 &esp_vminmax ew=0 is_min=1 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4
+# ESP.VMUL.S16
+esp_vmul                 ......11 1100-11. .00..0.. .0011111 &esp_vmul ew=1 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_25 rs1=0 sat=%ef_2
+# ESP.VMUL.S16.LD.INCP
+esp_vmul                 ......01 1....... .01..... .1011111 &esp_vmul ew=1 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.S16.S8XS8
+esp_vmul_wide            ......10 1...-... 0000--.. .0011111 &esp_vmul_wide ew=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_27
+# ESP.VMUL.S16.ST.INCP
+esp_vmul                 ......11 1....... .01..... .1011111 &esp_vmul ew=1 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.S32.S16XS16
+esp_vmul_wide            ......10 1...-... 1000--.. .0011111 &esp_vmul_wide ew=1 qv=%ef_24 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_27
+# ESP.VMUL.S8
+esp_vmul                 ......11 1100-01. .00..0.. .0011111 &esp_vmul ew=0 is_signed=1 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_25 rs1=0 sat=%ef_2
+# ESP.VMUL.S8.LD.INCP
+esp_vmul                 ......00 1....... .01..... .1011111 &esp_vmul ew=0 is_signed=1 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.S8.ST.INCP
+esp_vmul                 ......10 1....... .01..... .1011111 &esp_vmul ew=0 is_signed=1 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.U16
+esp_vmul                 ......11 1100-10. .00..0.. .0011111 &esp_vmul ew=1 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_25 rs1=0 sat=%ef_2
+# ESP.VMUL.U16.LD.INCP
+esp_vmul                 ......01 0....... .01..... .1011111 &esp_vmul ew=1 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.U16.ST.INCP
+esp_vmul                 ......11 0....... .01..... .1011111 &esp_vmul ew=1 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.U8
+esp_vmul                 ......11 1100-00. .00..0.. .0011111 &esp_vmul ew=0 is_signed=0 mem=0 qu=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_25 rs1=0 sat=%ef_2
+# ESP.VMUL.U8.LD.INCP
+esp_vmul                 ......00 0....... .01..... .1011111 &esp_vmul ew=0 is_signed=0 mem=1 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VMUL.U8.ST.INCP
+esp_vmul                 ......10 0....... .01..... .1011111 &esp_vmul ew=0 is_signed=0 mem=2 qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_26 rs1=%ef_4 sat=%ef_20
+# ESP.VPRELU.S16
+esp_vprelu               ......11 1.11-... .00..... .0011111 &esp_vprelu ew=1 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_3 rs1=%ef_4 sat=%ef_20
+# ESP.VPRELU.S8
+esp_vprelu               ......11 0.11-... .00..... .0011111 &esp_vprelu ew=0 qx=%ef_0 qy=%ef_1 qz=%ef_16 rm=%ef_3 rs1=%ef_4 sat=%ef_20
+# ESP.VRELU.S16
+esp_vrelu                11-...1. ....-... .11...-0 -0011011 &esp_vrelu ew=1 qy=%ef_1 rm=%ef_3 rs1=%ef_4 rs2=%ef_7 sat=%ef_28
+# ESP.VRELU.S8
+esp_vrelu                11-...0. ....-... .11...-0 -0011011 &esp_vrelu ew=0 qy=%ef_1 rm=%ef_3 rs1=%ef_4 rs2=%ef_7 sat=%ef_28
+# ESP.VSADDS.S16
+esp_vsaddsub             ...11.1- 1...-... .01--001 -0011011 &esp_vsaddsub ew=1 is_signed=1 is_sub=0 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSADDS.S8
+esp_vsaddsub             ...01.1- 1...-... .01--001 -0011011 &esp_vsaddsub ew=0 is_signed=1 is_sub=0 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSADDS.U16
+esp_vsaddsub             ...10.1- 1...-... .01--001 -0011011 &esp_vsaddsub ew=1 is_signed=0 is_sub=0 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSADDS.U8
+esp_vsaddsub             ...00.1- 1...-... .01--001 -0011011 &esp_vsaddsub ew=0 is_signed=0 is_sub=0 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSAT.S16
+esp_vsat                 ...11010 ....-... .001--.. .0011111 &esp_vsat ew=1 is_signed=1 qx=%ef_0 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VSAT.S32
+esp_vsat                 ...1-110 ....-... .001--.. .0011111 &esp_vsat ew=2 is_signed=1 qx=%ef_0 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VSAT.S8
+esp_vsat                 ...01010 ....-... .001--.. .0011111 &esp_vsat ew=0 is_signed=1 qx=%ef_0 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VSAT.U16
+esp_vsat                 ...10010 ....-... .001--.. .0011111 &esp_vsat ew=1 is_signed=0 qx=%ef_0 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VSAT.U32
+esp_vsat                 ...0-110 ....-... .001--.. .0011111 &esp_vsat ew=2 is_signed=0 qx=%ef_0 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VSAT.U8
+esp_vsat                 ...00010 ....-... .001--.. .0011111 &esp_vsat ew=0 is_signed=0 qx=%ef_0 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VSSUBS.S16
+esp_vsaddsub             ...11.1- 1...-... .01--101 -0011011 &esp_vsaddsub ew=1 is_signed=1 is_sub=1 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSSUBS.S8
+esp_vsaddsub             ...01.1- 1...-... .01--101 -0011011 &esp_vsaddsub ew=0 is_signed=1 is_sub=1 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSSUBS.U16
+esp_vsaddsub             ...10.1- 1...-... .01--101 -0011011 &esp_vsaddsub ew=1 is_signed=0 is_sub=1 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSSUBS.U8
+esp_vsaddsub             ...00.1- 1...-... .01--101 -0011011 &esp_vsaddsub ew=0 is_signed=0 is_sub=1 qv=%ef_24 qx=%ef_0 rs1=%ef_4 sat=%ef_29
+# ESP.VSUB.S16
+esp_vaddsub              ......1- 1...-11. 001--111 -0011011 &esp_vaddsub ew=1 is_signed=1 is_sub=1 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VSUB.S16.LD.INCP
+esp_vaddsub              ......01 1....... .10...10 10011111 &esp_vaddsub ew=1 is_signed=1 is_sub=1 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.S16.ST.INCP
+esp_vaddsub              ......11 1....... .10...10 10011111 &esp_vaddsub ew=1 is_signed=1 is_sub=1 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.S32
+esp_vaddsub              ......1- 1...-1.- 101--111 -0011011 &esp_vaddsub ew=2 is_signed=1 is_sub=1 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_17
+# ESP.VSUB.S32.LD.INCP
+esp_vaddsub              ......01 -....... .10...01 10011111 &esp_vaddsub ew=2 is_signed=1 is_sub=1 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.S32.ST.INCP
+esp_vaddsub              ......11 -....... .10...01 10011111 &esp_vaddsub ew=2 is_signed=1 is_sub=1 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.S8
+esp_vaddsub              ......1- 1...-01. 001--111 -0011011 &esp_vaddsub ew=0 is_signed=1 is_sub=1 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VSUB.S8.LD.INCP
+esp_vaddsub              ......00 1....... .10...10 10011111 &esp_vaddsub ew=0 is_signed=1 is_sub=1 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.S8.ST.INCP
+esp_vaddsub              ......10 1....... .10...10 10011111 &esp_vaddsub ew=0 is_signed=1 is_sub=1 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.U16
+esp_vaddsub              ......1- 1...-10. 001--111 -0011011 &esp_vaddsub ew=1 is_signed=0 is_sub=1 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VSUB.U16.LD.INCP
+esp_vaddsub              ......01 0....... .10...10 10011111 &esp_vaddsub ew=1 is_signed=0 is_sub=1 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.U16.ST.INCP
+esp_vaddsub              ......11 0....... .10...10 10011111 &esp_vaddsub ew=1 is_signed=0 is_sub=1 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.U32
+esp_vaddsub              ......1- 1...-0.- 101--111 -0011011 &esp_vaddsub ew=2 is_signed=0 is_sub=1 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_17
+# ESP.VSUB.U32.LD.INCP
+esp_vaddsub              ......00 -....... .10...01 10011111 &esp_vaddsub ew=2 is_signed=0 is_sub=1 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.U32.ST.INCP
+esp_vaddsub              ......10 -....... .10...01 10011111 &esp_vaddsub ew=2 is_signed=0 is_sub=1 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.U8
+esp_vaddsub              ......1- 1...-00. 001--111 -0011011 &esp_vaddsub ew=0 is_signed=0 is_sub=1 mem=0 qu=0 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=0 sat=%ef_2
+# ESP.VSUB.U8.LD.INCP
+esp_vaddsub              ......00 0....... .10...10 10011111 &esp_vaddsub ew=0 is_signed=0 is_sub=1 mem=1 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.VSUB.U8.ST.INCP
+esp_vaddsub              ......10 0....... .10...10 10011111 &esp_vaddsub ew=0 is_signed=0 is_sub=1 mem=2 qu=%ef_3 qv=%ef_24 qx=%ef_0 qy=%ef_1 rs1=%ef_4 sat=%ef_8
+# ESP.ADDX2
+esp_addsubx              0000010. ........ .000.... .0110011 &esp_addsubx is_sub=0 rd=%ef_30 rs1=%ef_31 rs2=%ef_32 sh=1
+# ESP.ADDX4
+esp_addsubx              0000100. ........ .000.... .0110011 &esp_addsubx is_sub=0 rd=%ef_30 rs1=%ef_31 rs2=%ef_32 sh=2
+# ESP.SAT
+esp_sat                  0100000. ........ .010.... .0110011 &esp_sat rd=%ef_30 rs1=%ef_31 rs2=%ef_32
+# ESP.SUBX2
+esp_addsubx              0100010. ........ .000.... .0110011 &esp_addsubx is_sub=1 rd=%ef_30 rs1=%ef_31 rs2=%ef_32 sh=1
+# ESP.SUBX4
+esp_addsubx              0100100. ........ .000.... .0110011 &esp_addsubx is_sub=1 rd=%ef_30 rs1=%ef_31 rs2=%ef_32 sh=2
+# ESP.ANDQ
+esp_vbit                 ......01 1----0-- -00---.. .0011111 &esp_vbit op=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.NOTQ
+esp_vbit                 ...---01 1----1-- -00---.. .0011111 &esp_vbit op=3 qx=%ef_0 qy=0 qz=%ef_16
+# ESP.ORQ
+esp_vbit                 ......01 0----0-- -00---.. .0011111 &esp_vbit op=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.XORQ
+esp_vbit                 ......01 0----1-- -00---.. .0011111 &esp_vbit op=2 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.EQ.S16
+esp_vcmp                 ......11 0100-001 100-0-.. .0011111 &esp_vcmp cmp_op=0 ew=1 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.EQ.S32
+esp_vcmp                 ......11 0100-001 -0001-.. .0011111 &esp_vcmp cmp_op=0 ew=2 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.EQ.S8
+esp_vcmp                 ......11 0100-000 100-0-.. .0011111 &esp_vcmp cmp_op=0 ew=0 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.EQ.U16
+esp_vcmp                 ......11 0100-001 000-0-.. .0011111 &esp_vcmp cmp_op=0 ew=1 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.EQ.U32
+esp_vcmp                 ......11 0100-000 -0001-.. .0011111 &esp_vcmp cmp_op=0 ew=2 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.EQ.U8
+esp_vcmp                 ......11 0100-000 000-0-.. .0011111 &esp_vcmp cmp_op=0 ew=0 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.GT.S16
+esp_vcmp                 ......11 0100-101 100-0-.. .0011111 &esp_vcmp cmp_op=2 ew=1 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.GT.S32
+esp_vcmp                 ......11 0100-101 -0001-.. .0011111 &esp_vcmp cmp_op=2 ew=2 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.GT.S8
+esp_vcmp                 ......11 0100-100 100-0-.. .0011111 &esp_vcmp cmp_op=2 ew=0 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.GT.U16
+esp_vcmp                 ......11 0100-101 000-0-.. .0011111 &esp_vcmp cmp_op=2 ew=1 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.GT.U32
+esp_vcmp                 ......11 0100-100 -0001-.. .0011111 &esp_vcmp cmp_op=2 ew=2 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.GT.U8
+esp_vcmp                 ......11 0100-100 000-0-.. .0011111 &esp_vcmp cmp_op=2 ew=0 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.LT.S16
+esp_vcmp                 ......11 0100-011 100-0-.. .0011111 &esp_vcmp cmp_op=1 ew=1 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.LT.S32
+esp_vcmp                 ......11 0100-011 -0001-.. .0011111 &esp_vcmp cmp_op=1 ew=2 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.LT.S8
+esp_vcmp                 ......11 0100-010 100-0-.. .0011111 &esp_vcmp cmp_op=1 ew=0 is_signed=1 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.LT.U16
+esp_vcmp                 ......11 0100-011 000-0-.. .0011111 &esp_vcmp cmp_op=1 ew=1 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.LT.U32
+esp_vcmp                 ......11 0100-010 -0001-.. .0011111 &esp_vcmp cmp_op=1 ew=2 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.VCMP.LT.U8
+esp_vcmp                 ......11 0100-010 000-0-.. .0011111 &esp_vcmp cmp_op=1 ew=0 is_signed=0 qx=%ef_0 qy=%ef_1 qz=%ef_16
+# ESP.MOV.S16.QACC
+esp_mov_qacc             1------- -------- -00...11 -0011011 &esp_mov_qacc ew=1 is_signed=1 qu=%ef_3
+# ESP.MOV.S8.QACC
+esp_mov_qacc             1------- -------- -00...01 -0011011 &esp_mov_qacc ew=0 is_signed=1 qu=%ef_3
+# ESP.MOV.U16.QACC
+esp_mov_qacc             1------- -------- -00...10 -0011011 &esp_mov_qacc ew=1 is_signed=0 qu=%ef_3
+# ESP.MOV.U8.QACC
+esp_mov_qacc             1------- -------- -00...00 -0011011 &esp_mov_qacc ew=0 is_signed=0 qu=%ef_3
+# ESP.MOVI.16.A
+esp_movi_a               0--...0- 1100-... .01--... .0011011 &esp_movi_a ew=1 qy=%ef_1 rd=%ef_23 sel=%ef_14
+# ESP.MOVI.16.Q
+esp_movi_q               0--...0- 1101-... .01--... .0011011 &esp_movi_q ew=1 qy=%ef_1 rs1=%ef_4 sel=%ef_33
+# ESP.MOVI.32.A
+esp_movi_a               0--...0- 1.10-.-- -01--... .0011011 &esp_movi_a ew=2 qy=%ef_1 rd=%ef_23 sel=%ef_34
+# ESP.MOVI.32.Q
+esp_movi_q               0--...0- 1-11-... .01--..- -0011011 &esp_movi_q ew=2 qy=%ef_1 rs1=%ef_4 sel=%ef_35
+# ESP.MOVI.8.A
+esp_movi_a               0--...0- 1000-... .01--... .0011011 &esp_movi_a ew=0 qy=%ef_1 rd=%ef_23 sel=%ef_14
+# ESP.MOVI.8.Q
+esp_movi_q               0--...0- 1001-... .01--... .0011011 &esp_movi_q ew=0 qy=%ef_1 rs1=%ef_4 sel=%ef_33
+# ESP.MOVX.R.CFG
+esp_movx_r               1--0-00- 1000---- -01--... .0011011 &esp_movx_r rd=%ef_23 reg=3 rs1=0
+# ESP.MOVX.R.FFT_BIT_WIDTH
+esp_movx_r               1--0010- 1000---- -01--... .0011011 &esp_movx_r rd=%ef_23 reg=2 rs1=0
+# ESP.MOVX.R.PERF
+esp_movx_r               1--0110- 1000-... .01--... .0011011 &esp_movx_r rd=%ef_23 reg=4 rs1=%ef_4
+# ESP.MOVX.R.SAR
+esp_movx_r               1--0000- 1100---- -01--... .0011011 &esp_movx_r rd=%ef_23 reg=0 rs1=0
+# ESP.MOVX.R.SAR_BYTES
+esp_movx_r               1--0100- 1100---- -01--... .0011011 &esp_movx_r rd=%ef_23 reg=1 rs1=0
+# ESP.MOVX.R.XACC.H
+esp_movx_r               1--0110- 1100---- -01--... .0011011 &esp_movx_r rd=%ef_23 reg=6 rs1=0
+# ESP.MOVX.R.XACC.L
+esp_movx_r               1--0010- 1100---- -01--... .0011011 &esp_movx_r rd=%ef_23 reg=5 rs1=0
+# ESP.MOVX.W.CFG
+esp_movx_w               1--1-00- 1000-... .01----- -0011011 &esp_movx_w reg=3 rs1=%ef_4
+# ESP.MOVX.W.FFT_BIT_WIDTH
+esp_movx_w               1--1010- 1000-... .01----- -0011011 &esp_movx_w reg=2 rs1=%ef_4
+# ESP.MOVX.W.PERF
+esp_movx_w               1--1110- 1000-... .01----- -0011011 &esp_movx_w reg=4 rs1=%ef_4
+# ESP.MOVX.W.SAR
+esp_movx_w               1--1000- 1100-... .01----- -0011011 &esp_movx_w reg=0 rs1=%ef_4
+# ESP.MOVX.W.SAR_BYTES
+esp_movx_w               1--1100- 1100-... .01----- -0011011 &esp_movx_w reg=1 rs1=%ef_4
+# ESP.MOVX.W.XACC.H
+esp_movx_w               1--1110- 1100-... .01----- -0011011 &esp_movx_w reg=6 rs1=%ef_4
+# ESP.MOVX.W.XACC.L
+esp_movx_w               1--1010- 1100-... .01----- -0011011 &esp_movx_w reg=5 rs1=%ef_4
+# ESP.VEXT.S16
+esp_vext                 0--11-.. 0....1-- -01---.. .0011011 &esp_vext ew=1 is_signed=1 qv=%ef_24 qw=%ef_22 qz=%ef_16
+# ESP.VEXT.S8
+esp_vext                 0--01-.. 0....1-- -01---.. .0011011 &esp_vext ew=0 is_signed=1 qv=%ef_24 qw=%ef_22 qz=%ef_16
+# ESP.VEXT.U16
+esp_vext                 0--10-.. 0....1-- -01---.. .0011011 &esp_vext ew=1 is_signed=0 qv=%ef_24 qw=%ef_22 qz=%ef_16
+# ESP.VEXT.U8
+esp_vext                 0--00-.. 0....1-- -01---.. .0011011 &esp_vext ew=0 is_signed=0 qv=%ef_24 qw=%ef_22 qz=%ef_16
+# ESP.VUNZIP.16
+esp_vzip                 ......1- 1-0--110 001--0-0 -0011011 &esp_vzip ew=1 is_unzip=1 qx=%ef_0 qy=%ef_1
+# ESP.VUNZIP.32
+esp_vzip                 ......1- 1-0--1-1 001--0-0 -0011011 &esp_vzip ew=2 is_unzip=1 qx=%ef_0 qy=%ef_1
+# ESP.VUNZIP.8
+esp_vzip                 ......1- 1-0--100 001--0-0 -0011011 &esp_vzip ew=0 is_unzip=1 qx=%ef_0 qy=%ef_1
+# ESP.VUNZIPT.16
+esp_vzipt                ........ 01--.0-- -01--111 -0011011 &esp_vzipt ew=1 is_unzip=1 qw=%ef_22 qx=%ef_0 qy=%ef_1
+# ESP.VUNZIPT.8
+esp_vzipt                ........ 01--.0-- -01--101 -0011011 &esp_vzipt ew=0 is_unzip=1 qw=%ef_22 qx=%ef_0 qy=%ef_1
+# ESP.VZIP.16
+esp_vzip                 ......1- 1-0--010 001--0-0 -0011011 &esp_vzip ew=1 is_unzip=0 qx=%ef_0 qy=%ef_1
+# ESP.VZIP.32
+esp_vzip                 ......1- 1-0--0-1 001--0-0 -0011011 &esp_vzip ew=2 is_unzip=0 qx=%ef_0 qy=%ef_1
+# ESP.VZIP.8
+esp_vzip                 ......1- 1-0--000 001--0-0 -0011011 &esp_vzip ew=0 is_unzip=0 qx=%ef_0 qy=%ef_1
+# ESP.VZIPT.16
+esp_vzipt                ........ 01--.0-- -01--011 -0011011 &esp_vzipt ew=1 is_unzip=0 qw=%ef_22 qx=%ef_0 qy=%ef_1
+# ESP.VZIPT.8
+esp_vzipt                ........ 01--.0-- -01--001 -0011011 &esp_vzipt ew=0 is_unzip=0 qw=%ef_22 qx=%ef_0 qy=%ef_1
+# ESP.ZERO.Q
+esp_zero_q               0------- -------- -001--.. .0011011 &esp_zero_q qz=%ef_16
+# ESP.ZERO.QACC
+esp_zero_qacc            0------- -------- -000--10 -0011011
+# ESP.ZERO.XACC
+esp_zero_xacc            0------- -------- -000--00 -0011011
+# ESP.FFT.AMS.S16.LD.INCP
+esp_fft_ams_ld           ........ ........ ..0..... .1011011 &esp_fft_ams_ld mode=0 qu=%ef_3 qv=%ef_24 qw=%ef_22 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4 sat=%ef_36 sel=%ef_6
+# ESP.FFT.AMS.S16.LD.INCP.UAUP
+esp_fft_ams_ld           ........ ........ ..0..... .0111011 &esp_fft_ams_ld mode=1 qu=%ef_3 qv=%ef_24 qw=%ef_22 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4 sat=%ef_36 sel=%ef_6
+# ESP.FFT.AMS.S16.LD.R32.DECP
+esp_fft_ams_ld           ........ ........ ..1..... .0111011 &esp_fft_ams_ld mode=2 qu=%ef_3 qv=%ef_24 qw=%ef_22 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4 sat=%ef_36 sel=%ef_6
+# ESP.FFT.AMS.S16.ST.INCP
+esp_fft_ams_st_incp      ........ ........ ........ .0111111 &esp_fft_ams_st_incp qu=%ef_3 qw=%ef_22 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4 rs2=%ef_7 sat=%ef_37 sel=%ef_36
+# ESP.FFT.BITREV
+esp_fft_bitrev           0------- -...-... .100--0- -0011011 &esp_fft_bitrev qv=%ef_24 rs1=%ef_4
+# ESP.FFT.CMUL.S16.LD.XP
+esp_fft_cmul_ld_xp       ........ ........ ..1..... .1011011 &esp_fft_cmul_ld_xp qu=%ef_3 qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4 rs2=%ef_7 sat=%ef_38 sel=%ef_39
+# ESP.FFT.CMUL.S16.ST.XP
+esp_fft_cmul_st_xp       ........ ........ ........ .1111111 &esp_fft_cmul_st_xp qu=%ef_3 qx=%ef_0 qy=%ef_1 rs1=%ef_4 rs2=%ef_7 sat=%ef_38 sel4=%ef_40 sel8=%ef_16 upd=%ef_41
+# ESP.FFT.R2BF.S16
+esp_fft_r2bf             ......10 0...-..- -000--.. .0011111 &esp_fft_r2bf qv=%ef_24 qx=%ef_0 qy=%ef_1 qz=%ef_16 sat=%ef_17 sel=%ef_42
+# ESP.FFT.R2BF.S16.ST.INCP
+esp_fft_r2bf_st_incp     ......11 1101-... .00..... .0011111 &esp_fft_r2bf_st_incp qx=%ef_0 qy=%ef_1 qz=%ef_16 rs1=%ef_4 sat=%ef_43 sel=%ef_44
+# ESP.FFT.VST.R32.DECP
+esp_fft_vst_r32_decp     .-----11 0010-... .00...-- -0011111 &esp_fft_vst_r32_decp qu=%ef_3 rs1=%ef_4 sel=%ef_45
+# ESP.LD.128.USAR.IP
+esp_ld_usar              ......11 1010-... .00..... 00011111 &esp_ld_usar imm=%ef_46 is_xp=0 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.LD.128.USAR.XP
+esp_ld_usar              01-0---- ....0... .11...0- 00011011 &esp_ld_usar imm=0 is_xp=1 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.LD.XACC.IP
+esp_ld_xacc_ip           0--...00 ...1-... .00..-11 00011111 &esp_ld_xacc_ip imm=%ef_47 rs1=%ef_4
+# ESP.LDQA.S16.128.IP
+esp_ldqa                 0--11.00 ...1-... .00....0 10011111 &esp_ldqa ew=1 imm=%ef_48 is_signed=1 is_xp=0 rs1=%ef_4 rs2=0
+# ESP.LDQA.S16.128.XP
+esp_ldqa                 1101---- ....-... .101---- -0011011 &esp_ldqa ew=1 imm=0 is_signed=1 is_xp=1 rs1=%ef_4 rs2=%ef_7
+# ESP.LDQA.S8.128.IP
+esp_ldqa                 0--01.00 ...1-... .00....0 10011111 &esp_ldqa ew=0 imm=%ef_48 is_signed=1 is_xp=0 rs1=%ef_4 rs2=0
+# ESP.LDQA.S8.128.XP
+esp_ldqa                 0101---- ....-... .101---- -0011011 &esp_ldqa ew=0 imm=0 is_signed=1 is_xp=1 rs1=%ef_4 rs2=%ef_7
+# ESP.LDQA.U16.128.IP
+esp_ldqa                 0--10.00 ...1-... .00....0 10011111 &esp_ldqa ew=1 imm=%ef_48 is_signed=0 is_xp=0 rs1=%ef_4 rs2=0
+# ESP.LDQA.U16.128.XP
+esp_ldqa                 1001---- ....-... .101---- -0011011 &esp_ldqa ew=1 imm=0 is_signed=0 is_xp=1 rs1=%ef_4 rs2=%ef_7
+# ESP.LDQA.U8.128.IP
+esp_ldqa                 0--00.00 ...1-... .00....0 10011111 &esp_ldqa ew=0 imm=%ef_48 is_signed=0 is_xp=0 rs1=%ef_4 rs2=0
+# ESP.LDQA.U8.128.XP
+esp_ldqa                 0001---- ....-... .101---- -0011011 &esp_ldqa ew=0 imm=0 is_signed=0 is_xp=1 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDBC.16.IP
+esp_vldbc                ......11 1001-... .00..... -0011111 &esp_vldbc ew=1 imm=%ef_49 is_xp=0 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VLDBC.16.XP
+esp_vldbc                01-0--10 ....1... .11...1- 00011011 &esp_vldbc ew=1 imm=0 is_xp=1 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDBC.32.IP
+esp_vldbc                ......11 0101-... .00..... 00011111 &esp_vldbc ew=2 imm=%ef_50 is_xp=0 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VLDBC.32.XP
+esp_vldbc                01-0---1 ....1... .11...1- 00011011 &esp_vldbc ew=2 imm=0 is_xp=1 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDBC.8.IP
+esp_vldbc                ......11 0101-... .00..... 10011111 &esp_vldbc ew=0 imm=%ef_51 is_xp=0 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VLDBC.8.XP
+esp_vldbc                01-0--00 ....1... .11...1- 00011011 &esp_vldbc ew=0 imm=0 is_xp=1 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDEXT.S16.IP
+esp_vldext               1--11.00 ...0-... .00..... .0011111 &esp_vldext ew=1 imm=%ef_52 is_signed=1 is_xp=0 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=0
+# ESP.VLDEXT.S16.XP
+esp_vldext               01-1--11 ....-... .11..... .0011011 &esp_vldext ew=1 imm=0 is_signed=1 is_xp=1 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDEXT.S8.IP
+esp_vldext               1--01.00 ...0-... .00..... .0011111 &esp_vldext ew=0 imm=%ef_52 is_signed=1 is_xp=0 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=0
+# ESP.VLDEXT.S8.XP
+esp_vldext               01-1--01 ....-... .11..... .0011011 &esp_vldext ew=0 imm=0 is_signed=1 is_xp=1 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDEXT.U16.IP
+esp_vldext               1--10.00 ...0-... .00..... .0011111 &esp_vldext ew=1 imm=%ef_52 is_signed=0 is_xp=0 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=0
+# ESP.VLDEXT.U16.XP
+esp_vldext               01-1--10 ....-... .11..... .0011011 &esp_vldext ew=1 imm=0 is_signed=0 is_xp=1 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDEXT.U8.IP
+esp_vldext               1--00.00 ...0-... .00..... .0011111 &esp_vldext ew=0 imm=%ef_52 is_signed=0 is_xp=0 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=0
+# ESP.VLDEXT.U8.XP
+esp_vldext               01-1--00 ....-... .11..... .0011011 &esp_vldext ew=0 imm=0 is_signed=0 is_xp=1 qu=%ef_3 qz=%ef_16 rs1=%ef_4 rs2=%ef_7
+# ESP.VLDHBC.16.INCP
+esp_vldhbc_16_incp       1-----00 ---1-... .00..... .0011111 &esp_vldhbc_16_incp qu=%ef_3 qz=%ef_16 rs1=%ef_4
+# ESP.LD.QACC_H.H.128.IP
+esp_qacc_ldst            0--01.00 ...0-... .00....- -0011111 &esp_qacc_ldst imm=%ef_48 is_st=0 qtr=3 rs1=%ef_4
+# ESP.LD.QACC_H.L.128.IP
+esp_qacc_ldst            0--01.00 ...1-... .00....0 00011111 &esp_qacc_ldst imm=%ef_48 is_st=0 qtr=2 rs1=%ef_4
+# ESP.LD.QACC_L.H.128.IP
+esp_qacc_ldst            0--00.00 ...0-... .00....- -0011111 &esp_qacc_ldst imm=%ef_48 is_st=0 qtr=1 rs1=%ef_4
+# ESP.LD.QACC_L.L.128.IP
+esp_qacc_ldst            0--00.00 ...1-... .00....0 00011111 &esp_qacc_ldst imm=%ef_48 is_st=0 qtr=0 rs1=%ef_4
+# ESP.LD.UA_STATE.IP
+esp_ua_state_ldst        0--0..00 ...1-... .00...01 00011111 &esp_ua_state_ldst imm=%ef_53 is_st=0 rs1=%ef_4
+# ESP.LDXQ.32
+esp_ldstxq_32            01-0--.. 0....... .11..... 10011011 &esp_ldstxq_32 is_st=0 qu=%ef_3 qw=%ef_22 rs1=%ef_4 sel4=%ef_54 sel8=%ef_55
+# ESP.ST.QACC_H.H.128.IP
+esp_qacc_ldst            0--11.00 ...0-... .00....- -0011111 &esp_qacc_ldst imm=%ef_48 is_st=1 qtr=3 rs1=%ef_4
+# ESP.ST.QACC_H.L.128.IP
+esp_qacc_ldst            0--11.00 ...1-... .00....0 00011111 &esp_qacc_ldst imm=%ef_48 is_st=1 qtr=2 rs1=%ef_4
+# ESP.ST.QACC_L.H.128.IP
+esp_qacc_ldst            0--10.00 ...0-... .00....- -0011111 &esp_qacc_ldst imm=%ef_48 is_st=1 qtr=1 rs1=%ef_4
+# ESP.ST.QACC_L.L.128.IP
+esp_qacc_ldst            0--10.00 ...1-... .00....0 00011111 &esp_qacc_ldst imm=%ef_48 is_st=1 qtr=0 rs1=%ef_4
+# ESP.ST.UA_STATE.IP
+esp_ua_state_ldst        0--1..00 ...1-... .00...01 00011111 &esp_ua_state_ldst imm=%ef_53 is_st=1 rs1=%ef_4
+# ESP.STXQ.32
+esp_ldstxq_32            01-0--.. 1....... .11..... 10011011 &esp_ldstxq_32 is_st=1 qu=%ef_3 qw=%ef_22 rs1=%ef_4 sel4=%ef_54 sel8=%ef_55
+# ESP.VLD.128.IP
+esp_vldst                0.....11 0001-... .00..... .0011111 &esp_vldst imm=%ef_56 is_st=0 is_xp=0 kind=0 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VLD.128.XP
+esp_vldst                01-0--0- ....0... .11...1- 00011011 &esp_vldst imm=0 is_st=0 is_xp=1 kind=0 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VLD.H.64.IP
+esp_vldst                01....11 .110-... .00..... .0011111 &esp_vldst imm=%ef_57 is_st=0 is_xp=0 kind=2 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VLD.H.64.XP
+esp_vldst                01-0--01 ....1... .11...0- 00011011 &esp_vldst imm=0 is_st=0 is_xp=1 kind=2 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VLD.L.64.IP
+esp_vldst                00....11 .110-... .00..... .0011111 &esp_vldst imm=%ef_57 is_st=0 is_xp=0 kind=1 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VLD.L.64.XP
+esp_vldst                01-0--00 ....1... .11...0- 00011011 &esp_vldst imm=0 is_st=0 is_xp=1 kind=1 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VST.128.IP
+esp_vldst                1.....11 0001-... .00..... .0011111 &esp_vldst imm=%ef_56 is_st=1 is_xp=0 kind=0 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VST.128.XP
+esp_vldst                01-0--1- ....0... .11...1- 00011011 &esp_vldst imm=0 is_st=1 is_xp=1 kind=0 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VST.H.64.IP
+esp_vldst                11....11 .110-... .00..... .0011111 &esp_vldst imm=%ef_57 is_st=1 is_xp=0 kind=2 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VST.H.64.XP
+esp_vldst                01-0--11 ....1... .11...0- 00011011 &esp_vldst imm=0 is_st=1 is_xp=1 kind=2 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.VST.L.64.IP
+esp_vldst                10....11 .110-... .00..... .0011111 &esp_vldst imm=%ef_57 is_st=1 is_xp=0 kind=1 qu=%ef_3 rs1=%ef_4 rs2=0
+# ESP.VST.L.64.XP
+esp_vldst                01-0--10 ....1... .11...0- 00011011 &esp_vldst imm=0 is_st=1 is_xp=1 kind=1 qu=%ef_3 rs1=%ef_4 rs2=%ef_7
+# ESP.SLCI.2Q
+esp_slrci_2q             0....... 01--.0-- -01--..0 -0011011 &esp_slrci_2q is_right=0 qw=%ef_22 qy=%ef_1 sel=%ef_58
+# ESP.SLCXXP.2Q
+esp_slrcxxp_2q           -0-..... ........ .11--0-- -0011011 &esp_slrcxxp_2q is_right=0 qw=%ef_22 qy=%ef_1 rs1=%ef_4 rs2=%ef_7
+# ESP.SRC.Q
+esp_src_q                1--..... -0--.0-- -100--.. .0011011 &esp_src_q qup=0 qw=%ef_22 qy=%ef_1 qz=%ef_16
+# ESP.SRC.Q.LD.IP
+esp_src_q_ld             ........ ........ .10....0 00011111 &esp_src_q_ld imm=%ef_59 is_xp=0 qu=%ef_3 qw=%ef_22 qy=%ef_1 rs1=%ef_4 rs2=0
+# ESP.SRC.Q.LD.XP
+esp_src_q_ld             11-..... ........ .11...11 -0011011 &esp_src_q_ld imm=0 is_xp=1 qu=%ef_3 qw=%ef_22 qy=%ef_1 rs1=%ef_4 rs2=%ef_7
+# ESP.SRC.Q.QUP
+esp_src_q                1--..... -0--.1-- -100--.. .0011011 &esp_src_q qup=1 qw=%ef_22 qy=%ef_1 qz=%ef_16
+# ESP.SRCI.2Q
+esp_slrci_2q             1....... 01--.0-- -01--..0 -0011011 &esp_slrci_2q is_right=1 qw=%ef_22 qy=%ef_1 sel=%ef_58
+# ESP.SRCMB.S16.Q.QACC
+esp_srcmb                1--11... 0....1-- -01...1- -0011011 &esp_srcmb ew=1 is_signed=1 is_vec=1 qu=%ef_3 qw=%ef_22 rm=%ef_24 rs1=0 sat=%ef_29
+# ESP.SRCMB.S16.QACC
+esp_srcmb                11....11 1010-... .00...-- 10011111 &esp_srcmb ew=1 is_signed=1 is_vec=0 qu=%ef_3 qw=0 rm=%ef_1 rs1=%ef_4 sat=%ef_60
+# ESP.SRCMB.S8.Q.QACC
+esp_srcmb                1--01... 0....1-- -01...1- -0011011 &esp_srcmb ew=0 is_signed=1 is_vec=1 qu=%ef_3 qw=%ef_22 rm=%ef_24 rs1=0 sat=%ef_29
+# ESP.SRCMB.S8.QACC
+esp_srcmb                01....11 1010-... .00...-- 10011111 &esp_srcmb ew=0 is_signed=1 is_vec=0 qu=%ef_3 qw=0 rm=%ef_1 rs1=%ef_4 sat=%ef_60
+# ESP.SRCMB.U16.Q.QACC
+esp_srcmb                1--10... 0....1-- -01...1- -0011011 &esp_srcmb ew=1 is_signed=0 is_vec=1 qu=%ef_3 qw=%ef_22 rm=%ef_24 rs1=0 sat=%ef_29
+# ESP.SRCMB.U16.QACC
+esp_srcmb                10....11 1010-... .00...-- 10011111 &esp_srcmb ew=1 is_signed=0 is_vec=0 qu=%ef_3 qw=0 rm=%ef_1 rs1=%ef_4 sat=%ef_60
+# ESP.SRCMB.U8.Q.QACC
+esp_srcmb                1--00... 0....1-- -01...1- -0011011 &esp_srcmb ew=0 is_signed=0 is_vec=1 qu=%ef_3 qw=%ef_22 rm=%ef_24 rs1=0 sat=%ef_29
+# ESP.SRCMB.U8.QACC
+esp_srcmb                00....11 1010-... .00...-- 10011111 &esp_srcmb ew=0 is_signed=0 is_vec=0 qu=%ef_3 qw=0 rm=%ef_1 rs1=%ef_4 sat=%ef_60
+# ESP.SRCQ.128.ST.INCP
+esp_srcq_st_incp         1--..... -1--.... .100---- -0011011 &esp_srcq_st_incp qw=%ef_22 qy=%ef_1 rs1=%ef_4
+# ESP.SRCXXP.2Q
+esp_slrcxxp_2q           -0-..... ........ .11--1-- -0011011 &esp_slrcxxp_2q is_right=1 qw=%ef_22 qy=%ef_1 rs1=%ef_4 rs2=%ef_7
+# ESP.SRS.S.XACC
+esp_srs_xacc             1--1..0- 1..1-... .01--... .0011011 &esp_srs_xacc is_signed=1 rd=%ef_23 rm=%ef_61 rs1=%ef_4 sat=%ef_62
+# ESP.SRS.U.XACC
+esp_srs_xacc             1--0..0- 1..1-... .01--... .0011011 &esp_srs_xacc is_signed=0 rd=%ef_23 rm=%ef_61 rs1=%ef_4 sat=%ef_62
+# ESP.VSL.S32
+esp_vsl_32               1--...1. 0--0-1-- -01...0- -0011011 &esp_vsl_32 is_signed=1 qu=%ef_3 qy=%ef_1 sat=%ef_28
+# ESP.VSL.U32
+esp_vsl_32               1--...0. 0--0-1-- -01...0- -0011011 &esp_vsl_32 is_signed=0 qu=%ef_3 qy=%ef_1 sat=%ef_28
+# ESP.VSLD.16
+esp_vshiftd              11-..... 01.....0 -11...01 -0011011 &esp_vshiftd ew=1 is_right=0 qu=%ef_3 qw=%ef_22 qy=%ef_1 rm=%ef_63 sat=%ef_11
+# ESP.VSLD.32
+esp_vshiftd              11-..... 0.....-1 -11...01 -0011011 &esp_vshiftd ew=2 is_right=0 qu=%ef_3 qw=%ef_22 qy=%ef_1 rm=%ef_64 sat=%ef_20
+# ESP.VSLD.8
+esp_vshiftd              11-..... 00.....0 -11...01 -0011011 &esp_vshiftd ew=0 is_right=0 qu=%ef_3 qw=%ef_22 qy=%ef_1 rm=%ef_63 sat=%ef_11
+# ESP.VSR.S32
+esp_vsr_32               1--...1. 0..1-1-- -01...0- -0011011 &esp_vsr_32 is_signed=1 qu=%ef_3 qy=%ef_1 rm=%ef_65
+# ESP.VSR.U32
+esp_vsr_32               1--...0. 0..1-1-- -01...0- -0011011 &esp_vsr_32 is_signed=0 qu=%ef_3 qy=%ef_1 rm=%ef_65
+# ESP.VSRD.16
+esp_vshiftd              11-..... 11.....0 -11...01 -0011011 &esp_vshiftd ew=1 is_right=1 qu=%ef_3 qw=%ef_22 qy=%ef_1 rm=%ef_63 sat=%ef_11
+# ESP.VSRD.32
+esp_vshiftd              11-..... 1.....-1 -11...01 -0011011 &esp_vshiftd ew=2 is_right=1 qu=%ef_3 qw=%ef_22 qy=%ef_1 rm=%ef_64 sat=%ef_20
+# ESP.VSRD.8
+esp_vshiftd              11-..... 10.....0 -11...01 -0011011 &esp_vshiftd ew=0 is_right=1 qu=%ef_3 qw=%ef_22 qy=%ef_1 rm=%ef_63 sat=%ef_11
+# ESP.ST.S.XACC.IP
+esp_st_xacc_ip           0--1..00 ...1-... .00...-1 10011111 &esp_st_xacc_ip imm=%ef_66 is_signed=1 rs1=%ef_4
+# ESP.ST.U.XACC.IP
+esp_st_xacc_ip           0--0..00 ...1-... .00...-1 10011111 &esp_st_xacc_ip imm=%ef_66 is_signed=0 rs1=%ef_4

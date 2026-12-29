@@ -212,6 +212,9 @@ const RISCVIsaExtData isa_edata_arr[] = {
     ISA_EXT_DATA_ENTRY(xtheadmempair, PRIV_VERSION_1_11_0, ext_xtheadmempair),
     ISA_EXT_DATA_ENTRY(xtheadsync, PRIV_VERSION_1_11_0, ext_xtheadsync),
     ISA_EXT_DATA_ENTRY(xventanacondops, PRIV_VERSION_1_12_0, ext_XVentanaCondOps),
+    ISA_EXT_DATA_ENTRY(xesploop, PRIV_VERSION_1_11_0, ext_xesploop),
+    ISA_EXT_DATA_ENTRY(xespv2p1, PRIV_VERSION_1_11_0, ext_xespv2p1),
+    ISA_EXT_DATA_ENTRY(xespv2p2, PRIV_VERSION_1_11_0, ext_xespv2p2),
 
     DEFINE_PROP_END_OF_LIST(),
 };
@@ -968,6 +971,10 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     env->pc = env->resetvec;
     env->bins = 0;
     env->two_stage_lookup = false;
+    memset(&env->esp_hwlp, 0, sizeof(env->esp_hwlp));
+    memset(&env->esp_pie, 0, sizeof(env->esp_pie));
+    env->esp_pie.cfg = ESP_PIE_CFG_RESET;
+    env->esp_ext_ill_pending = 0;
 
     env->menvcfg = (cpu->cfg.ext_svpbmt ? MENVCFG_PBMTE : 0) |
                    (!cpu->cfg.ext_svade && cpu->cfg.ext_svadu ?
@@ -1592,6 +1599,9 @@ const RISCVCPUMultiExtConfig riscv_cpu_vendor_exts[] = {
     MULTI_EXT_CFG_BOOL("xtheadmempair", ext_xtheadmempair, false),
     MULTI_EXT_CFG_BOOL("xtheadsync", ext_xtheadsync, false),
     MULTI_EXT_CFG_BOOL("xventanacondops", ext_XVentanaCondOps, false),
+    MULTI_EXT_CFG_BOOL("xesploop", ext_xesploop, false),
+    MULTI_EXT_CFG_BOOL("xespv2p1", ext_xespv2p1, false),
+    MULTI_EXT_CFG_BOOL("xespv2p2", ext_xespv2p2, false),
 
     DEFINE_PROP_END_OF_LIST(),
 };
