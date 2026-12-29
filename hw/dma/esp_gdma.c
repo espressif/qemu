@@ -259,6 +259,20 @@ static void esp_gdma_get_restart_buffer(ESPGdmaState *s, uint32_t chan, uint32_t
 }
 
 
+static uint32_t esp_gdma_link_addr(ESPGdmaState *s, uint32_t dir, uint32_t chan)
+{
+    const ESPGdmaClass *klass = ESP_GDMA_GET_CLASS(s);
+    if (klass->get_link_addr) {
+        return klass->get_link_addr(s, dir, chan);
+    }
+    const uint32_t link = s->ch_conf[dir][chan].link;
+    const uint32_t addr_low = (dir == ESP_GDMA_IN_IDX)
+        ? FIELD_EX32(link, GDMA_IN_LINK, ADDR)
+        : FIELD_EX32(link, GDMA_OUT_LINK, ADDR);
+    return ((klass->ram_addr >> 20) << 20) | addr_low;
+}
+
+
 /**
  * Check the header file for more info about this function
  */
@@ -277,13 +291,17 @@ bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir
     }
 
     const uint32_t sel = class->periph_sel ? class->periph_sel(periph) : periph;
+    const uint32_t start_mask = (dir == ESP_GDMA_IN_IDX)
+        ? (R_GDMA_IN_LINK_START_MASK | R_GDMA_IN_LINK_RESTART_MASK)
+        : (R_GDMA_OUT_LINK_START_MASK | R_GDMA_OUT_LINK_RESTART_MASK);
 
     /* Check all the channels of the GDMA */
     for (int i = 0; i < class->m_channel_count; i++) {
         /* IN/OUT PERI registers have the same organization, can use any macro.
          * Look for the channel that was configured with the given peripheral. It must be marked as "started" too */
-        if ( FIELD_EX32(s->ch_conf[dir][i].peripheral, GDMA_PERI_SEL, PERI_SEL) == sel ||
-             FIELD_EX32(s->ch_conf[dir][i].link, GDMA_OUT_LINK, START)) {
+        if (FIELD_EX32(s->ch_conf[dir][i].peripheral, GDMA_PERI_SEL,
+                       PERI_SEL) == sel &&
+            (s->ch_conf[dir][i].link & start_mask)) {
 
             *chan = i;
             return true;
@@ -309,7 +327,7 @@ bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint
                                              R_GDMA_INTERRUPT_OUT_EOF_MASK);
 
     /* Get the guest DRAM address */
-    uint32_t out_addr = ((ESP_GDMA_GET_CLASS(s)->ram_addr >> 20) << 20) | FIELD_EX32(state->link, GDMA_OUT_LINK, ADDR);
+    uint32_t out_addr = esp_gdma_link_addr(s, ESP_GDMA_OUT_IDX, chan);
 
     /* Boolean to mark whether we need to check the owner for in and out buffers */
     const bool owner_check_out = FIELD_EX32(state->conf1, GDMA_OUT_CONF1, CHECK_OWNER);
@@ -429,8 +447,8 @@ bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uin
     esp_gdma_clear_status(&state->int_state, R_GDMA_INTERRUPT_IN_DONE_MASK  |
                                              R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
 
-    /* Get highest 12 bits of the DRAM address */
-    uint32_t in_addr = ((ESP_GDMA_GET_CLASS(s)->ram_addr >> 20) << 20) | FIELD_EX32(state->link, GDMA_IN_LINK, ADDR);
+    /* Get the descriptor address */
+    uint32_t in_addr = esp_gdma_link_addr(s, ESP_GDMA_IN_IDX, chan);
 
     /* Boolean to mark whether we need to check the owner for in buffers */
     const bool owner_check_in = FIELD_EX32(state->conf1, GDMA_IN_CONF1, CHECK_OWNER);
@@ -534,11 +552,435 @@ bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uin
          * This can be used in the ISR to know which buffer has just been processed. */
         state->suc_eof_desc_addr = in_addr;
 
-        /* Set the transfer as completed for both the IN and OUT link */
-        esp_gdma_set_status(&state->int_state, R_GDMA_INTERRUPT_IN_DONE_MASK);
+        /* Set the transfer as completed for the IN link */
+        esp_gdma_set_status(&state->int_state,
+                            R_GDMA_INTERRUPT_IN_DONE_MASK |
+                            R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
     }
 
     return !error;
+}
+
+
+bool esp_gdma_stream_open(ESPGdmaStream *st, ESPGdmaState *s, uint32_t chan,
+                          int dir)
+{
+    DmaConfigState *state = &s->ch_conf[dir][chan];
+    GdmaLinkedList desc = { 0 };
+    uint32_t addr;
+
+    memset(st, 0, sizeof(*st));
+    st->gdma = s;
+    st->chan = chan;
+    st->dir = dir;
+
+    state->link &= R_GDMA_OUT_LINK_ADDR_MASK;
+    if (dir == ESP_GDMA_OUT_IDX) {
+        esp_gdma_clear_status(&state->int_state,
+                              R_GDMA_INTERRUPT_OUT_DONE_MASK |
+                              R_GDMA_INTERRUPT_OUT_EOF_MASK);
+        st->check_owner = FIELD_EX32(state->conf1, GDMA_OUT_CONF1, CHECK_OWNER);
+        st->auto_wrback = FIELD_EX32(state->conf0, GDMA_OUT_CONF0, AUTO_WRBACK);
+    } else {
+        esp_gdma_clear_status(&state->int_state,
+                              R_GDMA_INTERRUPT_IN_DONE_MASK |
+                              R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
+        st->check_owner = FIELD_EX32(state->conf1, GDMA_IN_CONF1, CHECK_OWNER);
+    }
+
+    addr = esp_gdma_link_addr(s, dir, chan);
+    bool valid = addr != 0 && esp_gdma_read_descr(s, addr, &desc);
+    esp_gdma_push_descriptor(s, chan, dir, addr);
+
+    if (!valid || (st->check_owner && !desc.config.owner)) {
+        esp_gdma_set_status(&state->int_state,
+                            dir == ESP_GDMA_OUT_IDX
+                                ? R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK
+                                : R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK);
+        st->error = true;
+        return false;
+    }
+
+    if (dir == ESP_GDMA_IN_IDX) {
+        desc.config.length = 0;
+    }
+    st->desc_addr = addr;
+    st->desc_offset = 0;
+    st->desc_cfg = desc.config.val;
+    st->desc_buf = desc.buf_addr;
+    st->desc_next = desc.next_addr;
+    st->active = true;
+    return true;
+}
+
+static bool esp_gdma_stream_advance_out(ESPGdmaStream *st,
+                                        GdmaLinkedList *desc,
+                                        bool more_needed)
+{
+    DmaConfigState *state = &st->gdma->ch_conf[ESP_GDMA_OUT_IDX][st->chan];
+
+    if (st->auto_wrback) {
+        desc->config.owner = 0;
+        esp_gdma_write_descr(st->gdma, st->desc_addr, desc);
+    }
+
+    if (desc->config.suc_eof) {
+        state->suc_eof_desc_addr = st->desc_addr;
+        esp_gdma_set_status(&state->int_state,
+                            R_GDMA_INTERRUPT_OUT_EOF_MASK |
+                            R_GDMA_INTERRUPT_OUT_TOTAL_EOF_MASK);
+    }
+
+    if (desc->next_addr == 0) {
+        esp_gdma_push_descriptor(st->gdma, st->chan, ESP_GDMA_OUT_IDX, 0);
+        st->done = true;
+        return true;
+    }
+
+    GdmaLinkedList next_desc = { 0 };
+    esp_gdma_push_descriptor(st->gdma, st->chan, ESP_GDMA_OUT_IDX,
+                             desc->next_addr);
+    bool valid = esp_gdma_read_descr(st->gdma, desc->next_addr, &next_desc);
+    if (!valid || (st->check_owner && !next_desc.config.owner)) {
+        if (more_needed) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+        st->done = true;
+        return true;
+    }
+
+    st->desc_addr = desc->next_addr;
+    st->desc_offset = 0;
+    st->desc_cfg = next_desc.config.val;
+    st->desc_buf = next_desc.buf_addr;
+    st->desc_next = next_desc.next_addr;
+    return true;
+}
+
+static bool esp_gdma_stream_advance_in(ESPGdmaStream *st,
+                                       GdmaLinkedList *desc,
+                                       bool more_needed)
+{
+    DmaConfigState *state = &st->gdma->ch_conf[ESP_GDMA_IN_IDX][st->chan];
+
+    desc->config.owner = 0;
+    if (desc->config.suc_eof) {
+        desc->config.suc_eof = 0;
+        esp_gdma_set_status(&state->int_state,
+                            R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
+    }
+    esp_gdma_write_descr(st->gdma, st->desc_addr, desc);
+
+    st->last_desc_addr = st->desc_addr;
+    st->last_desc_cfg = desc->config.val;
+    st->last_desc_buf = desc->buf_addr;
+    st->last_desc_next = desc->next_addr;
+
+    if (desc->next_addr == 0) {
+        esp_gdma_push_descriptor(st->gdma, st->chan, ESP_GDMA_IN_IDX, 0);
+        st->desc_offset = 0;
+        st->done = true;
+        return true;
+    }
+
+    GdmaLinkedList next_desc = { 0 };
+    esp_gdma_push_descriptor(st->gdma, st->chan, ESP_GDMA_IN_IDX,
+                             desc->next_addr);
+    bool valid = esp_gdma_read_descr(st->gdma, desc->next_addr, &next_desc);
+    if (!valid || (st->check_owner && !next_desc.config.owner)) {
+        if (more_needed) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+        st->desc_offset = 0;
+        st->done = true;
+        return true;
+    }
+
+    next_desc.config.length = 0;
+    st->desc_addr = desc->next_addr;
+    st->desc_offset = 0;
+    st->desc_cfg = next_desc.config.val;
+    st->desc_buf = next_desc.buf_addr;
+    st->desc_next = next_desc.next_addr;
+    return true;
+}
+
+bool esp_gdma_stream_read(ESPGdmaStream *st, uint8_t *buffer, uint32_t size)
+{
+    DmaConfigState *state = &st->gdma->ch_conf[ESP_GDMA_OUT_IDX][st->chan];
+    uint32_t consumed = 0;
+
+    if (size == 0) {
+        return !st->error;
+    }
+
+    while (consumed < size) {
+        if (!st->active || st->done || st->error) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+
+        GdmaLinkedList desc = {
+            .config.val = st->desc_cfg,
+            .buf_addr = st->desc_buf,
+            .next_addr = st->desc_next,
+        };
+        uint32_t avail = desc.config.length - st->desc_offset;
+        if (avail == 0) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+
+        uint32_t chunk = MIN(avail, size - consumed);
+        if (!esp_gdma_read_guest(st->gdma, desc.buf_addr + st->desc_offset,
+                                 buffer + consumed, chunk)) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+        st->desc_offset += chunk;
+        consumed += chunk;
+
+        if (st->desc_offset == desc.config.length) {
+            if (!esp_gdma_stream_advance_out(st, &desc, consumed < size)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool esp_gdma_stream_write(ESPGdmaStream *st, const uint8_t *buffer,
+                           uint32_t size)
+{
+    DmaConfigState *state = &st->gdma->ch_conf[ESP_GDMA_IN_IDX][st->chan];
+    uint32_t consumed = 0;
+
+    if (size == 0) {
+        return !st->error;
+    }
+
+    while (consumed < size) {
+        if (!st->active || st->done || st->error) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+
+        GdmaLinkedList desc = {
+            .config.val = st->desc_cfg,
+            .buf_addr = st->desc_buf,
+            .next_addr = st->desc_next,
+        };
+        uint32_t avail = desc.config.size - desc.config.length;
+        if (avail == 0) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+
+        uint32_t chunk = MIN(avail, size - consumed);
+        if (!esp_gdma_write_guest(st->gdma,
+                                  desc.buf_addr + desc.config.length,
+                                  (void *)(buffer + consumed), chunk)) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK);
+            st->error = true;
+            return false;
+        }
+        desc.config.length += chunk;
+        consumed += chunk;
+        st->desc_cfg = desc.config.val;
+        st->desc_offset = desc.config.length;
+
+        if (desc.config.length == desc.config.size) {
+            if (!esp_gdma_stream_advance_in(st, &desc, consumed < size)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+static void esp_gdma_map_push(ESPGdmaMap *map, void *ptr, size_t len)
+{
+    if (map->iov_cnt == map->iov_cap) {
+        map->iov_cap = map->iov_cap ? map->iov_cap * 2 : 8;
+        map->iov = g_renew(struct iovec, map->iov, map->iov_cap);
+    }
+    map->iov[map->iov_cnt].iov_base = ptr;
+    map->iov[map->iov_cnt].iov_len = len;
+    map->iov_cnt++;
+    map->total_len += len;
+}
+
+void esp_gdma_map_unmap(ESPGdmaMap *map)
+{
+    if (!map || !map->gdma) {
+        return;
+    }
+
+    const bool is_write = (map->dir == ESP_GDMA_IN_IDX);
+    for (unsigned int i = 0; i < map->iov_cnt; i++) {
+        address_space_unmap(&map->gdma->dma_as, map->iov[i].iov_base,
+                            map->iov[i].iov_len, is_write,
+                            map->iov[i].iov_len);
+    }
+    g_free(map->iov);
+    map->iov = NULL;
+    map->iov_cnt = 0;
+    map->iov_cap = 0;
+    map->total_len = 0;
+}
+
+bool esp_gdma_stream_map(ESPGdmaStream *st, uint32_t size, ESPGdmaMap *map)
+{
+    const bool is_write = (st->dir == ESP_GDMA_IN_IDX);
+    const uint32_t err_mask = is_write
+        ? R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK
+        : R_GDMA_INTERRUPT_OUT_DSCR_ERR_MASK;
+    DmaConfigState *state = &st->gdma->ch_conf[st->dir][st->chan];
+    uint32_t consumed = 0;
+
+    memset(map, 0, sizeof(*map));
+    map->gdma = st->gdma;
+    map->dir = st->dir;
+
+    if (size == 0) {
+        return !st->error;
+    }
+
+    while (consumed < size) {
+        if (!st->active || st->done || st->error) {
+            esp_gdma_map_unmap(map);
+            esp_gdma_set_status(&state->int_state, err_mask);
+            st->error = true;
+            return false;
+        }
+
+        GdmaLinkedList desc = {
+            .config.val = st->desc_cfg,
+            .buf_addr = st->desc_buf,
+            .next_addr = st->desc_next,
+        };
+        const uint32_t avail = is_write
+            ? (desc.config.size - desc.config.length)
+            : (desc.config.length - st->desc_offset);
+        if (avail == 0) {
+            esp_gdma_map_unmap(map);
+            esp_gdma_set_status(&state->int_state, err_mask);
+            st->error = true;
+            return false;
+        }
+
+        const uint32_t chunk = MIN(avail, size - consumed);
+        const hwaddr guest_addr = desc.buf_addr +
+            (is_write ? desc.config.length : st->desc_offset);
+
+        if (!address_space_access_valid(&st->gdma->dma_as, guest_addr, chunk,
+                                        is_write, MEMTXATTRS_UNSPECIFIED)) {
+            esp_gdma_map_unmap(map);
+            esp_gdma_set_status(&state->int_state, err_mask);
+            st->error = true;
+            return false;
+        }
+
+        uint32_t mapped = 0;
+        while (mapped < chunk) {
+            hwaddr plen = chunk - mapped;
+            void *ptr = address_space_map(&st->gdma->dma_as,
+                                          guest_addr + mapped, &plen,
+                                          is_write, MEMTXATTRS_UNSPECIFIED);
+            if (!ptr || plen == 0) {
+                esp_gdma_map_unmap(map);
+                esp_gdma_set_status(&state->int_state, err_mask);
+                st->error = true;
+                return false;
+            }
+            esp_gdma_map_push(map, ptr, plen);
+            mapped += plen;
+        }
+
+        consumed += chunk;
+        if (is_write) {
+            desc.config.length += chunk;
+            st->desc_cfg = desc.config.val;
+            st->desc_offset = desc.config.length;
+            if (desc.config.length == desc.config.size) {
+                if (!esp_gdma_stream_advance_in(st, &desc, consumed < size)) {
+                    esp_gdma_map_unmap(map);
+                    return false;
+                }
+            }
+        } else {
+            st->desc_offset += chunk;
+            if (st->desc_offset == desc.config.length) {
+                if (!esp_gdma_stream_advance_out(st, &desc, consumed < size)) {
+                    esp_gdma_map_unmap(map);
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+void esp_gdma_stream_close(ESPGdmaStream *st)
+{
+    if (!st->active) {
+        return;
+    }
+
+    DmaConfigState *state = &st->gdma->ch_conf[st->dir][st->chan];
+    if (!st->error) {
+        if (st->dir == ESP_GDMA_OUT_IDX) {
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_OUT_DONE_MASK);
+        } else {
+            if (st->desc_offset > 0) {
+                GdmaLinkedList desc = {
+                    .config.val = st->desc_cfg,
+                    .buf_addr = st->desc_buf,
+                    .next_addr = st->desc_next,
+                };
+                desc.config.suc_eof = 1;
+                desc.config.owner = 0;
+                esp_gdma_write_descr(st->gdma, st->desc_addr, &desc);
+                state->suc_eof_desc_addr = st->desc_addr;
+            } else if (st->last_desc_addr != 0) {
+                GdmaLinkedList desc = {
+                    .config.val = st->last_desc_cfg,
+                    .buf_addr = st->last_desc_buf,
+                    .next_addr = st->last_desc_next,
+                };
+                desc.config.suc_eof = 1;
+                desc.config.owner = 0;
+                esp_gdma_write_descr(st->gdma, st->last_desc_addr, &desc);
+                state->suc_eof_desc_addr = st->last_desc_addr;
+            }
+            esp_gdma_set_status(&state->int_state,
+                                R_GDMA_INTERRUPT_IN_DONE_MASK |
+                                R_GDMA_INTERRUPT_IN_SUC_EOF_MASK);
+        }
+    }
+
+    st->active = false;
 }
 
 
@@ -585,13 +1027,13 @@ static void esp_gdma_check_and_start_mem_transfer(ESPGdmaState *s, uint32_t chan
         uint32_t in_addr = high;
 
         if (out_start) {
-            out_addr |= FIELD_EX32(state_out->link, GDMA_OUT_LINK, ADDR);
+            out_addr = esp_gdma_link_addr(s, ESP_GDMA_OUT_IDX, chan);
         } else {
             esp_gdma_get_restart_buffer(s, chan, ESP_GDMA_OUT_IDX, &out_addr);
         }
 
         if (in_start) {
-            in_addr |= FIELD_EX32(state_in->link, GDMA_IN_LINK, ADDR);
+            in_addr = esp_gdma_link_addr(s, ESP_GDMA_IN_IDX, chan);
         } else {
             esp_gdma_get_restart_buffer(s, chan, ESP_GDMA_IN_IDX, &in_addr);
         }

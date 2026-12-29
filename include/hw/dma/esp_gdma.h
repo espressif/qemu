@@ -143,6 +143,12 @@ typedef struct ESPGdmaClass {
      *        If NULL, it is the value of the GdmaPeripheral enumeration.
      */
     uint32_t (*periph_sel)(GdmaPeripheral per);
+    /**
+     * @brief Returns the full 32-bit start descriptor address for a channel.
+     *        If NULL, combines the upper 12 bits of ram_addr with the 20-bit
+     *        LINK.ADDR field.
+     */
+    uint32_t (*get_link_addr)(ESPGdmaState *s, uint32_t dir, uint32_t chan);
 } ESPGdmaClass;
 
 
@@ -164,6 +170,54 @@ bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir
 
 bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
 bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
+
+/*
+ * Stateful cursor over a GDMA descriptor chain for peripherals that consume or
+ * produce multiple segments from a single linked list (such as GP-SPI SCT).
+ */
+typedef struct ESPGdmaStream {
+    ESPGdmaState *gdma;
+    uint32_t chan;
+    int dir;
+    uint32_t desc_addr;
+    uint32_t desc_offset;
+    uint32_t desc_cfg;
+    uint32_t desc_buf;
+    uint32_t desc_next;
+    uint32_t last_desc_addr;
+    uint32_t last_desc_cfg;
+    uint32_t last_desc_buf;
+    uint32_t last_desc_next;
+    bool active;
+    bool done;
+    bool error;
+    bool check_owner;
+    bool auto_wrback;
+} ESPGdmaStream;
+
+bool esp_gdma_stream_open(ESPGdmaStream *st, ESPGdmaState *s, uint32_t chan,
+                          int dir);
+bool esp_gdma_stream_read(ESPGdmaStream *st, uint8_t *buffer, uint32_t size);
+bool esp_gdma_stream_write(ESPGdmaStream *st, const uint8_t *buffer,
+                           uint32_t size);
+void esp_gdma_stream_close(ESPGdmaStream *st);
+
+/*
+ * Zero-copy host mapping of a GDMA descriptor chain slice into an iovec array
+ * so peripherals (such as vectored SPI/display devices) can transfer directly
+ * from/to guest RAM without intermediate copies.
+ */
+typedef struct ESPGdmaMap {
+    ESPGdmaState *gdma;
+    int dir;
+    struct iovec *iov;
+    unsigned int iov_cnt;
+    unsigned int iov_cap;
+    size_t total_len;
+} ESPGdmaMap;
+
+bool esp_gdma_stream_map(ESPGdmaStream *st, uint32_t size, ESPGdmaMap *map);
+void esp_gdma_map_unmap(ESPGdmaMap *map);
 
 
 /**

@@ -1,10 +1,9 @@
 /*
- * ESP32-P4 AXI DMA
+ * ESP32-P4 and ESP32-S31 AXI DMA
  *
  * The register block has all IN channels, then all OUT channels, with the
- * interrupt registers inside each channel. LINK2 holds the descriptor address.
- * The generic model takes the low 20 bits of it, so descriptors must be in
- * internal RAM, and CRC and ETM are not modelled.
+ * interrupt registers inside each channel. LINK2 holds the full 32-bit
+ * descriptor address. CRC and ETM are not modelled.
  *
  * Copyright (c) 2026 Espressif Systems (Shanghai) Co. Ltd.
  *
@@ -91,10 +90,8 @@ static uint32_t axi_gdma_generic_conf0(uint32_t dir, uint32_t value)
     return value & AXI_GDMA_OUT_CONF0_MASK;
 }
 
-static uint64_t axi_gdma_read(void *opaque, hwaddr addr, unsigned int size)
+static uint32_t axi_gdma_read32(ESP32P4AxiGdmaState *s, hwaddr addr)
 {
-    ESP32P4AxiGdmaState *s = ESP32P4_AXI_GDMA(opaque);
-
     if (addr < AXI_GDMA_CHANS_END) {
         uint32_t dir, chan;
         hwaddr reg;
@@ -125,10 +122,24 @@ static uint64_t axi_gdma_read(void *opaque, hwaddr addr, unsigned int size)
     return 0;
 }
 
-static void axi_gdma_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
+static uint64_t axi_gdma_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESP32P4AxiGdmaState *s = ESP32P4_AXI_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    const uint32_t val = axi_gdma_read32(s, aligned);
 
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = (size >= 4)
+            ? UINT32_MAX : ((1U << (size * 8U)) - 1U);
+        return (val >> shift) & mask;
+    }
+    return val;
+}
+
+static void axi_gdma_write32(ESP32P4AxiGdmaState *s, hwaddr addr,
+                             uint32_t value)
+{
     if (addr < AXI_GDMA_CHANS_END) {
         uint32_t dir, chan;
         hwaddr reg;
@@ -154,16 +165,55 @@ static void axi_gdma_write(void *opaque, hwaddr addr, uint64_t value, unsigned i
     }
 }
 
+static void axi_gdma_write(void *opaque, hwaddr addr, uint64_t value,
+                           unsigned int size)
+{
+    ESP32P4AxiGdmaState *s = ESP32P4_AXI_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    uint32_t val = (uint32_t)value;
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = ((1U << (size * 8U)) - 1U) << shift;
+        const uint32_t cur = axi_gdma_read32(s, aligned);
+        val = (cur & ~mask) | ((val << shift) & mask);
+    }
+    axi_gdma_write32(s, aligned, val);
+}
+
 static const MemoryRegionOps axi_gdma_ops = {
     .read = axi_gdma_read,
     .write = axi_gdma_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 1,
+    .valid.max_access_size = 4,
+    .valid.unaligned = true,
+    .impl.min_access_size = 1,
+    .impl.max_access_size = 4,
+    .impl.unaligned = true,
 };
 
-/* SOC_GDMA_TRIG_PERIPH_AES0 and SHA0 on this chip. Only AES and SHA use the lookup here. */
+/* SOC_GDMA_TRIG_PERIPH_* trigger IDs on ESP32-P4 and ESP32-S31 AXI GDMA. */
 static uint32_t axi_gdma_periph_sel(GdmaPeripheral per)
 {
-    return per == GDMA_AES ? 4 : per == GDMA_SHA ? 5 : per;
+    switch (per) {
+    case GDMA_SPI2:
+        return 1;
+    case GDMA_SPI3:
+        return 2;
+    case GDMA_AES:
+        return 4;
+    case GDMA_SHA:
+        return 5;
+    default:
+        return per;
+    }
+}
+
+static uint32_t axi_gdma_get_link_addr(ESPGdmaState *s, uint32_t dir,
+                                       uint32_t chan)
+{
+    return ESP32P4_AXI_GDMA(s)->link2[dir][chan];
 }
 
 static void axi_gdma_init(Object *obj)
@@ -194,6 +244,7 @@ static void axi_gdma_class_init(ObjectClass *klass, void *data)
     gdma->m_channel_count = ESP32P4_AXI_GDMA_CHANNEL_COUNT;
     gdma->ram_addr = AXI_GDMA_RAM_ADDR;
     gdma->periph_sel = axi_gdma_periph_sel;
+    gdma->get_link_addr = axi_gdma_get_link_addr;
     resettable_class_set_parent_phases(RESETTABLE_CLASS(klass), NULL, axi_gdma_reset_hold, NULL,
                                        &axi->parent_phases);
 }
