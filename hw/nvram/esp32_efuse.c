@@ -22,6 +22,9 @@
 #include "hw/qdev-properties-system.h"
 #include "hw/nvram/esp32_efuse.h"
 
+/* Nominal 8 MHz RC_FAST clock in 100 kHz units, factory-calibrated. */
+#define ESP32_EFUSE_DEFAULT_CK8M_FREQ 80
+
 static void esp32_efuse_read_op(Esp32EfuseState *s);
 static void esp32_efuse_program_op(Esp32EfuseState *s);
 static void esp32_efuse_update_irq(Esp32EfuseState *s);
@@ -36,6 +39,15 @@ static uint64_t esp32_efuse_read(void *opaque, hwaddr addr, unsigned int size)
     case A_EFUSE_BLK0_RDATA0 ... A_EFUSE_BLK0_WDATA0 - 4:
         idx = (addr - A_EFUSE_BLK0_RDATA0) / 4;
         r = s->efuse_rd.blk0[idx] & ~(s->efuse_rd_dis.blk0[idx]);
+        if (idx == 4 && (r & 0xff) == 0) {
+            /*
+             * Real ESP32 chips always have CK8M_FREQ calibrated at the factory.
+             * Synthetic zero-filled or minimal test efuse images leave it 0,
+             * which makes esptool send baud=0 in CHANGE_BAUDRATE and triggers
+             * a divide-by-zero in ROM.
+             */
+            r |= ESP32_EFUSE_DEFAULT_CK8M_FREQ;
+        }
         break;
     case A_EFUSE_BLK0_WDATA0 ... A_EFUSE_BLK1_RDATA0 - 4:
         r = s->efuse_wr.blk0[(addr - A_EFUSE_BLK0_WDATA0) / 4];
