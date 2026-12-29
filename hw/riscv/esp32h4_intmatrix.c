@@ -169,7 +169,10 @@ static void irq_handler(void *opaque, int n, int level)
     update_line(s, line);
 }
 
-/* Region 0 — Interrupt mapping registers */
+/* Region 0 — Interrupt mapping and status registers */
+
+#define MAP_STATUS_START (0x188 / sizeof(uint32_t))
+#define MAP_STATUS_END   (0x198 / sizeof(uint32_t))
 
 static uint64_t map_read(void *opaque, hwaddr addr, unsigned int size)
 {
@@ -178,6 +181,10 @@ static uint64_t map_read(void *opaque, hwaddr addr, unsigned int size)
 
     if (idx < ESP32H4_INT_MATRIX_INPUTS) {
         return s->irq_map[idx];
+    } else if (idx >= MAP_STATUS_START && idx < MAP_STATUS_END) {
+        /* Raw source levels, regardless of mapping. Read-only. */
+        const uint32_t word = idx - MAP_STATUS_START;
+        return (uint32_t)(s->irq_levels[word / 2] >> ((word % 2) * 32));
     }
     return 0;
 }
