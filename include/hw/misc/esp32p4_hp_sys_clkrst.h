@@ -22,12 +22,15 @@
  * set SOC_CLK_CTRL0.CORE1_CPU_CLK_EN and cleared HP_RST_EN0.RST_EN_CORE1_GLOBAL.
  */
 #define ESP32P4_HP_SYS_CLKRST_CORE1_RUN_GPIO "esp32p4.hp_sys_clkrst.core1-run"
+#define ESP32P4_HP_SYS_CLKRST_GPSPI_RST_GPIO "esp32p4.hp_sys_clkrst.gpspi-rst"
+#define ESP32P4_GPSPI_RST_COUNT 2
 
 typedef struct {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     uint32_t reg[ESP32P4_HP_SYS_CLKRST_IO_SIZE / 4];
     qemu_irq core1_run;
+    qemu_irq gpspi_rst[ESP32P4_GPSPI_RST_COUNT];
     void (*clk_changed)(void *opaque);
     void *clk_changed_opaque;
 } ESP32P4HpSysClkrstState;

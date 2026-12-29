@@ -56,6 +56,7 @@
 #include "hw/timer/esp_timg.h"
 #include "hw/timer/esp_systimer.h"
 #include "hw/ssi/esp32p4_spi.h"
+#include "hw/ssi/esp_gpspi.h"
 #include "hw/ssi/ssi.h"
 #include "net/net.h"
 
@@ -67,6 +68,7 @@
 #define ESP32P4_IRAM_SIZE           (768 * 1024)
 #define ESP32P4_LP_RAM_SIZE         (32 * 1024)
 #define ESP32P4_TCM_SIZE            (8 * 1024)
+#define ESP32P4_NONCACHE_OFFSET     0x40000000U
 
 /*
  * ets_rom_layout_p, from esp32p4.rom.eco5.ld. The pointed-to ets_rom_layout_t
@@ -110,6 +112,8 @@ struct Esp32P4MachineState {
     ESP32P4SpiMemState spi_mem;
     ESP32P4PsramMemState psram_mem;
     ESP32P4SpiState spi1;
+    ESPGpspiState spi2;
+    ESPGpspiState spi3;
     ESP32P4HpSysClkrstState hp_sys_clkrst;
     ESP32P4HpSystemState hp_system;
     ESP32P4LpState lp;
@@ -150,6 +154,13 @@ static void esp32p4_reset_request(void *opaque, int n, int level)
 {
     if (level) {
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+    }
+}
+
+static void esp32p4_periph_reset_request(void *opaque, int n, int level)
+{
+    if (level) {
+        device_cold_reset(DEVICE(opaque));
     }
 }
 
@@ -546,6 +557,13 @@ static void esp32p4_machine_init(MachineState *machine)
                            memmap[ESP32P4_MEMREGION_IRAM].size, &error_fatal);
     memory_region_add_subregion(sys_mem, memmap[ESP32P4_MEMREGION_IRAM].base,
                                 iram);
+    MemoryRegion *iram_nc = g_new(MemoryRegion, 1);
+    memory_region_init_alias(iram_nc, OBJECT(machine), "esp32p4.iram_noncache",
+                             iram, 0, memmap[ESP32P4_MEMREGION_IRAM].size);
+    memory_region_add_subregion(sys_mem,
+                                memmap[ESP32P4_MEMREGION_IRAM].base +
+                                ESP32P4_NONCACHE_OFFSET,
+                                iram_nc);
 
     MemoryRegion *lpram = g_new(MemoryRegion, 1);
     memory_region_init_ram(lpram, NULL, "esp32p4.lpram",
@@ -634,6 +652,10 @@ static void esp32p4_machine_init(MachineState *machine)
                             TYPE_ESP32P4_PSRAM_MEM);
     object_initialize_child(OBJECT(machine), "spi1", &ms->spi1,
                             TYPE_ESP32P4_SPI);
+    object_initialize_child(OBJECT(machine), "spi2", &ms->spi2,
+                            TYPE_ESP_GPSPI);
+    object_initialize_child(OBJECT(machine), "spi3", &ms->spi3,
+                            TYPE_ESP_GPSPI);
     object_initialize_child(OBJECT(machine), "hp_sys_clkrst",
                             &ms->hp_sys_clkrst, TYPE_ESP32P4_HP_SYS_CLKRST);
     object_initialize_child(OBJECT(machine), "hp_system",
@@ -761,6 +783,15 @@ static void esp32p4_machine_init(MachineState *machine)
                                             mr, 0);
         memory_region_add_subregion_overlap(sys_mem, ESP32P4_PSRAM_WINDOW_BASE,
                                             &ms->psram_mem.psram, 0);
+        MemoryRegion *psram_nc = g_new(MemoryRegion, 1);
+        memory_region_init_alias(psram_nc, OBJECT(machine),
+                                 "esp32p4.psram_noncache",
+                                 &ms->psram_mem.psram, 0,
+                                 ESP32P4_PSRAM_WINDOW_SIZE);
+        memory_region_add_subregion_overlap(sys_mem,
+                                            ESP32P4_PSRAM_WINDOW_BASE +
+                                            ESP32P4_NONCACHE_OFFSET,
+                                            psram_nc, 0);
     }
 
     /* HP_SYS_CLKRST (PCR replacement) — also gates HP core1 */
@@ -817,7 +848,7 @@ static void esp32p4_machine_init(MachineState *machine)
                            esp32p4_intmatrix_in(ms, P4_ETS_LP_EFUSE_INTR_SOURCE));
     }
 
-    /* AXI DMA, used by AES and SHA */
+    /* AXI DMA, used by AES, SHA, SPI2, and SPI3 */
     {
         object_property_set_link(OBJECT(&ms->axi_gdma), "soc_mr", OBJECT(sys_mem), &error_abort);
         sysbus_realize(SYS_BUS_DEVICE(&ms->axi_gdma), &error_fatal);
@@ -828,6 +859,46 @@ static void esp32p4_machine_init(MachineState *machine)
                                         esp32p4_intmatrix_in(ms, P4_ETS_AXI_PDMA_IN_CH0_INTR_SOURCE + i));
             qdev_connect_gpio_out_named(DEVICE(&ms->axi_gdma), ESP_GDMA_IRQ_OUT_NAME, i,
                                         esp32p4_intmatrix_in(ms, P4_ETS_AXI_PDMA_OUT_CH0_INTR_SOURCE + i));
+        }
+    }
+
+    /* GP-SPI2 and GP-SPI3 */
+    {
+        struct {
+            ESPGpspiState *dev;
+            const char *bus_name;
+            hwaddr base;
+            int irq_src;
+            uint32_t cs_count;
+            uint32_t gdma_periph;
+            bool has_sct;
+        } gpspi_cfg[] = {
+            { &ms->spi2, "spi2", DR_REG_SPI2_BASE, P4_ETS_SPI2_INTR_SOURCE,
+              6, GDMA_SPI2, true },
+            { &ms->spi3, "spi3", DR_REG_SPI3_BASE, P4_ETS_SPI3_INTR_SOURCE,
+              3, GDMA_SPI3, false },
+        };
+
+        for (size_t i = 0; i < ARRAY_SIZE(gpspi_cfg); i++) {
+            DeviceState *dev = DEVICE(gpspi_cfg[i].dev);
+            SysBusDevice *sbd = SYS_BUS_DEVICE(gpspi_cfg[i].dev);
+
+            qdev_prop_set_string(dev, "bus-name", gpspi_cfg[i].bus_name);
+            qdev_prop_set_uint32(dev, "cs-count", gpspi_cfg[i].cs_count);
+            qdev_prop_set_uint32(dev, "gdma-periph", gpspi_cfg[i].gdma_periph);
+            qdev_prop_set_bit(dev, "has-sct", gpspi_cfg[i].has_sct);
+            qdev_prop_set_uint32(dev, "date", ESP_GPSPI_P4_DATE);
+            object_property_set_link(OBJECT(dev), "gdma",
+                                     OBJECT(&ms->axi_gdma), &error_abort);
+            sysbus_realize(sbd, &error_fatal);
+            memory_region_add_subregion_overlap(sys_mem, gpspi_cfg[i].base,
+                                                sysbus_mmio_get_region(sbd, 0),
+                                                0);
+            sysbus_connect_irq(sbd, 0,
+                               esp32p4_intmatrix_in(ms, gpspi_cfg[i].irq_src));
+            qdev_connect_gpio_out_named(DEVICE(&ms->hp_sys_clkrst),
+                ESP32P4_HP_SYS_CLKRST_GPSPI_RST_GPIO, i,
+                qemu_allocate_irq(esp32p4_periph_reset_request, dev, 0));
         }
     }
 

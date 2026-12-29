@@ -36,6 +36,10 @@
 #define DR_REG_UART1_BASE                       0x2038B000
 #define DR_REG_UART2_BASE                       0x2038C000
 #define DR_REG_UART3_BASE                       0x2038D000
+#define DR_REG_GPSPI2_BASE                      0x2038F000
+#define DR_REG_GPSPI3_BASE                      0x20390000
+#define DR_REG_SPI2_BASE                        DR_REG_GPSPI2_BASE
+#define DR_REG_SPI3_BASE                        DR_REG_GPSPI3_BASE
 #define DR_REG_USB_SERIAL_JTAG_BASE             0x20391000
 #define DR_REG_SYSTIMER_BASE                    0x20399000
 
@@ -94,6 +98,8 @@
  */
 #define S31_ETS_USB_SERIAL_JTAG_INTR_SOURCE     2
 #define S31_ETS_SDIO_HOST_INTR_SOURCE           3
+#define S31_ETS_SPI2_INTR_SOURCE                4
+#define S31_ETS_SPI3_INTR_SOURCE                5
 #define S31_ETS_UART0_INTR_SOURCE               9
 #define S31_ETS_UART1_INTR_SOURCE               10
 #define S31_ETS_UART2_INTR_SOURCE               11

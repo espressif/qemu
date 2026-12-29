@@ -63,6 +63,7 @@
 #include "hw/timer/esp_timg.h"
 #include "hw/timer/esp_systimer.h"
 #include "hw/ssi/esp32p4_spi.h"
+#include "hw/ssi/esp_gpspi.h"
 #include "hw/ssi/ssi.h"
 #include "net/net.h"
 
@@ -105,6 +106,8 @@ struct Esp32S31MachineState {
     ESP32S31SpiMemState spi_mem;
     ESP32S31PsramMemState psram_mem;
     ESP32P4SpiState spi1;
+    ESPGpspiState spi2;
+    ESPGpspiState spi3;
     ESP32S31HpSysClkrstState hp_sys_clkrst;
     ESP32S31HpSystemState hp_system;
     ESP32S31LpState lp;
@@ -708,6 +711,10 @@ static void esp32s31_machine_init(MachineState *machine)
                             TYPE_ESP32S31_PSRAM_MEM);
     object_initialize_child(OBJECT(machine), "spi1", &ms->spi1,
                             TYPE_ESP32P4_SPI);
+    object_initialize_child(OBJECT(machine), "spi2", &ms->spi2,
+                            TYPE_ESP_GPSPI);
+    object_initialize_child(OBJECT(machine), "spi3", &ms->spi3,
+                            TYPE_ESP_GPSPI);
     object_initialize_child(OBJECT(machine), "hp_sys_clkrst",
                             &ms->hp_sys_clkrst, TYPE_ESP32S31_HP_SYS_CLKRST);
     object_initialize_child(OBJECT(machine), "hp_system",
@@ -955,7 +962,7 @@ static void esp32s31_machine_init(MachineState *machine)
                                S31_ETS_LP_EFUSE_INTR_SOURCE));
     }
 
-    /* AXI DMA, used by AES and SHA */
+    /* AXI DMA, used by AES, SHA, SPI2, and SPI3 */
     {
         object_property_set_link(OBJECT(&ms->axi_gdma), "soc_mr",
                                  OBJECT(sys_mem), &error_abort);
@@ -973,6 +980,46 @@ static void esp32s31_machine_init(MachineState *machine)
                 ESP_GDMA_IRQ_OUT_NAME, i,
                 esp32s31_intmatrix_in(ms,
                     S31_ETS_AXI_PDMA_OUT_CH0_INTR_SOURCE + i));
+        }
+    }
+
+    /* GP-SPI2 and GP-SPI3 */
+    {
+        struct {
+            ESPGpspiState *dev;
+            const char *bus_name;
+            hwaddr base;
+            int irq_src;
+            uint32_t cs_count;
+            uint32_t gdma_periph;
+            bool has_sct;
+        } gpspi_cfg[] = {
+            { &ms->spi2, "spi2", DR_REG_GPSPI2_BASE, S31_ETS_SPI2_INTR_SOURCE,
+              6, GDMA_SPI2, true },
+            { &ms->spi3, "spi3", DR_REG_GPSPI3_BASE, S31_ETS_SPI3_INTR_SOURCE,
+              3, GDMA_SPI3, false },
+        };
+
+        for (size_t i = 0; i < ARRAY_SIZE(gpspi_cfg); i++) {
+            DeviceState *dev = DEVICE(gpspi_cfg[i].dev);
+            SysBusDevice *sbd = SYS_BUS_DEVICE(gpspi_cfg[i].dev);
+
+            qdev_prop_set_string(dev, "bus-name", gpspi_cfg[i].bus_name);
+            qdev_prop_set_uint32(dev, "cs-count", gpspi_cfg[i].cs_count);
+            qdev_prop_set_uint32(dev, "gdma-periph", gpspi_cfg[i].gdma_periph);
+            qdev_prop_set_bit(dev, "has-sct", gpspi_cfg[i].has_sct);
+            qdev_prop_set_uint32(dev, "date", ESP_GPSPI_S31_DATE);
+            object_property_set_link(OBJECT(dev), "gdma",
+                                     OBJECT(&ms->axi_gdma), &error_abort);
+            sysbus_realize(sbd, &error_fatal);
+            memory_region_add_subregion_overlap(sys_mem, gpspi_cfg[i].base,
+                                                sysbus_mmio_get_region(sbd, 0),
+                                                0);
+            sysbus_connect_irq(sbd, 0,
+                               esp32s31_intmatrix_in(ms, gpspi_cfg[i].irq_src));
+            qdev_connect_gpio_out_named(DEVICE(&ms->hp_sys_clkrst),
+                ESP32S31_HP_SYS_CLKRST_GPSPI_RST_GPIO, i,
+                qemu_allocate_irq(esp32s31_crypto_reset_request, dev, 0));
         }
     }
 

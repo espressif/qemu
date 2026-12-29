@@ -29,11 +29,16 @@
  */
 #define P4_SOC_CLK_CTRL0_REG    0x014
 #define P4_CORE1_CPU_CLK_EN     (1U << 4)
+#define P4_PERI_CLK_CTRL116_REG 0x080
+#define P4_PERI_CLK_CTRL117_REG 0x084
 #define P4_ANA_PLL_CTRL0_REG    0x0BC
 /* PLLA, CPU, SDIO, SYS and MSPI PLL calibration: finishes at once in the model */
 #define P4_ANA_PLL_CAL_END_ALL  0x155
 #define P4_HP_RST_EN0_REG       0x0C0
 #define P4_RST_EN_CORE1_GLOBAL  (1U << 8)
+#define P4_HP_RST_EN2_REG       0x0C8
+#define P4_RST_EN_SPI2          (1U << 7)
+#define P4_RST_EN_SPI3          (1U << 8)
 
 /* Reset values, from IDF register/hw_ver3/soc/hp_sys_clkrst_reg.h */
 static const struct {
@@ -73,7 +78,9 @@ static uint64_t esp32p4_hp_sys_clkrst_read(void *opaque, hwaddr addr,
         if (addr == P4_ANA_PLL_CTRL0_REG) {
             return val | P4_ANA_PLL_CAL_END_ALL;
         }
-        if (addr == P4_SOC_CLK_CTRL0_REG || addr == P4_HP_RST_EN0_REG) {
+        if (addr == P4_SOC_CLK_CTRL0_REG || addr == P4_HP_RST_EN0_REG ||
+            addr == P4_HP_RST_EN2_REG || addr == P4_PERI_CLK_CTRL116_REG ||
+            addr == P4_PERI_CLK_CTRL117_REG) {
             return val;
         }
         /* When reset-style bit1 is cleared, report ready bits 2|3 */
@@ -92,6 +99,7 @@ static void esp32p4_hp_sys_clkrst_write(void *opaque, hwaddr addr,
     ESP32P4HpSysClkrstState *s = ESP32P4_HP_SYS_CLKRST(opaque);
 
     if (addr < ESP32P4_HP_SYS_CLKRST_IO_SIZE) {
+        const uint32_t old = s->reg[addr / 4];
         s->reg[addr / 4] = (uint32_t)value;
 
         if (addr == P4_ROOT_CLK_CTRL0_REG) {
@@ -104,6 +112,16 @@ static void esp32p4_hp_sys_clkrst_write(void *opaque, hwaddr addr,
 
         if (addr == P4_SOC_CLK_CTRL0_REG || addr == P4_HP_RST_EN0_REG) {
             qemu_set_irq(s->core1_run, esp32p4_core1_released(s) ? 1 : 0);
+        }
+
+        if (addr == P4_HP_RST_EN2_REG) {
+            const uint32_t rising = (uint32_t)value & ~old;
+            if (rising & P4_RST_EN_SPI2) {
+                qemu_irq_pulse(s->gpspi_rst[0]);
+            }
+            if (rising & P4_RST_EN_SPI3) {
+                qemu_irq_pulse(s->gpspi_rst[1]);
+            }
         }
     }
 }
@@ -142,6 +160,9 @@ static void esp32p4_hp_sys_clkrst_init(Object *obj)
 
     qdev_init_gpio_out_named(DEVICE(s), &s->core1_run,
                              ESP32P4_HP_SYS_CLKRST_CORE1_RUN_GPIO, 1);
+    qdev_init_gpio_out_named(DEVICE(s), s->gpspi_rst,
+                             ESP32P4_HP_SYS_CLKRST_GPSPI_RST_GPIO,
+                             ESP32P4_GPSPI_RST_COUNT);
 }
 
 static void esp32p4_hp_sys_clkrst_class_init(ObjectClass *klass, void *data)

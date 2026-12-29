@@ -35,6 +35,9 @@
 #define S31_CRYPTO_RSA_RST_EN       (1U << 9)
 #define S31_CRYPTO_ECC_RST_EN       (1U << 13)
 #define S31_CRYPTO_ECDSA_RST_EN     (1U << 17)
+#define S31_GPSPI2_CTRL0_REG        0x06C
+#define S31_GPSPI3_CTRL0_REG        0x070
+#define S31_GPSPI_RST_EN            (1U << 2)
 #define S31_TIMERGRP0_TGRT_CTRL0    0x118
 #define S31_ANA_PLL_CTRL0_REG       0x174
 /* PLLA, CPU, SDIO, BBPLL, MSPI, and PLL calibration done bits */
@@ -56,6 +59,9 @@ static const struct {
     { S31_HPCORE1_CTRL0_REG,    S31_CORE1_GLOBAL_RST_EN },
     /* Crypto bus clocks enabled out of reset */
     { S31_CRYPTO_CTRL0_REG,     0x00015555 },
+    /* GPSPI2/GPSPI3 sys + APB clocks enabled out of reset */
+    { S31_GPSPI2_CTRL0_REG,     0x00000003 },
+    { S31_GPSPI3_CTRL0_REG,     0x00000003 },
     /* TIMG0 calibration clock enabled, source 8 (RC_SLOW), div 1 */
     { S31_TIMERGRP0_TGRT_CTRL0, 0x00000011 },
     { S31_DATE_REG,             S31_DATE_VALUE },
@@ -136,6 +142,14 @@ static void esp32s31_hp_sys_clkrst_write(void *opaque, hwaddr addr,
                 qemu_irq_pulse(s->crypto_rst[i]);
             }
         }
+    } else if (addr == S31_GPSPI2_CTRL0_REG) {
+        if (((uint32_t)value & ~old) & S31_GPSPI_RST_EN) {
+            qemu_irq_pulse(s->gpspi_rst[0]);
+        }
+    } else if (addr == S31_GPSPI3_CTRL0_REG) {
+        if (((uint32_t)value & ~old) & S31_GPSPI_RST_EN) {
+            qemu_irq_pulse(s->gpspi_rst[1]);
+        }
     } else if (addr == S31_TIMERGRP0_TGRT_CTRL0) {
         esp32s31_notify_tgrt_cali(s);
     }
@@ -179,6 +193,9 @@ static void esp32s31_hp_sys_clkrst_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->crypto_rst,
                              ESP32S31_HP_SYS_CLKRST_CRYPTO_RST_GPIO,
                              ESP32S31_CRYPTO_RST_COUNT);
+    qdev_init_gpio_out_named(DEVICE(s), s->gpspi_rst,
+                             ESP32S31_HP_SYS_CLKRST_GPSPI_RST_GPIO,
+                             ESP32S31_GPSPI_RST_COUNT);
 }
 
 static void esp32s31_hp_sys_clkrst_class_init(ObjectClass *klass, void *data)

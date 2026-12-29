@@ -92,6 +92,7 @@
 #define P4_ETS_LP_EFUSE_INTR_SOURCE             17
 #define P4_ETS_USB_SERIAL_JTAG_INTR_SOURCE      22
 #define P4_ETS_SPI2_INTR_SOURCE                 25
+#define P4_ETS_SPI3_INTR_SOURCE                 26
 #define P4_ETS_UART0_INTR_SOURCE                31
 #define P4_ETS_UART1_INTR_SOURCE                32
 #define P4_ETS_UART2_INTR_SOURCE                33

@@ -24,6 +24,9 @@
 #define ESP32S31_HP_SYS_CLKRST_CORE1_RUN_GPIO "esp32s31.hp_sys_clkrst.core1-run"
 #define ESP32S31_HP_SYS_CLKRST_CRYPTO_RST_GPIO \
     "esp32s31.hp_sys_clkrst.crypto-rst"
+#define ESP32S31_HP_SYS_CLKRST_GPSPI_RST_GPIO \
+    "esp32s31.hp_sys_clkrst.gpspi-rst"
+#define ESP32S31_GPSPI_RST_COUNT 2
 
 enum {
     ESP32S31_CRYPTO_RST_AES = 0,
@@ -40,6 +43,7 @@ typedef struct {
     uint32_t reg[ESP32S31_HP_SYS_CLKRST_IO_SIZE / 4];
     qemu_irq core1_run;
     qemu_irq crypto_rst[ESP32S31_CRYPTO_RST_COUNT];
+    qemu_irq gpspi_rst[ESP32S31_GPSPI_RST_COUNT];
     void (*clk_changed)(void *opaque);
     void *clk_changed_opaque;
     void (*tgrt_cali_changed)(void *opaque, uint32_t cali_src, uint32_t div);
