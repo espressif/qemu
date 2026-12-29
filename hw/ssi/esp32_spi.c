@@ -36,6 +36,7 @@ enum {
     CMD_WRDI = 0x4,
     CMD_WREN = 0x6,
     CMD_READ = 0x03,
+    CMD_QIOR = 0xeb,
 };
 
 
@@ -198,18 +199,28 @@ static inline int bitlen_to_bytes(uint32_t val)
  * 4 mode bits at the end of a 28-bit address phase, so the two phases share a
  * byte. Round down: IDF adds cycles to compensate for input delay, which the
  * flash does not see as data.
+ *
+ * At 80 MHz it adds two. On four lines they are a whole byte, which rounding
+ * keeps, so a QIO read is also limited to what the command has: 24 address
+ * bits, 8 mode bits and 4 dummy cycles.
  */
-static int esp32_spi_dummy_bytes(Esp32SpiState *s, int addr_bits, int addr_bytes)
+static int esp32_spi_dummy_bytes(Esp32SpiState *s, uint32_t cmd,
+                                 int addr_bits, int addr_bytes)
 {
     const int cycles = FIELD_EX32(s->user1_reg, SPI_USER1, DUMMY_CYCLELEN) + 1;
     int lines = 1;
+    int bits;
 
     if (FIELD_EX32(s->ctrl_reg, SPI_CTRL, FREAD_QIO)) {
         lines = 4;
     } else if (FIELD_EX32(s->ctrl_reg, SPI_CTRL, FREAD_DIO)) {
         lines = 2;
     }
-    return MAX((addr_bits + cycles * lines) / 8 - addr_bytes, 0);
+    bits = addr_bits + cycles * lines;
+    if (lines == 4 && cmd == CMD_QIOR) {
+        bits = MIN(bits, 24 + 8 + 4 * lines);
+    }
+    return MAX(bits / 8 - addr_bytes, 0);
 }
 
 static void maybe_encrypt_data(Esp32SpiState *s)
@@ -311,7 +322,8 @@ static void esp32_spi_do_command(Esp32SpiState* s, uint32_t cmd_reg)
         if (FIELD_EX32(s->user_reg, SPI_USER, DUMMY)) {
             const int addr_bits = t.addr_bytes ?
                 FIELD_EX32(s->user1_reg, SPI_USER1, ADDR_BITLEN) + 1 : 0;
-            t.dummy_bytes = esp32_spi_dummy_bytes(s, addr_bits, t.addr_bytes);
+            t.dummy_bytes = esp32_spi_dummy_bytes(s, t.cmd, addr_bits,
+                                                  t.addr_bytes);
         }
         if (FIELD_EX32(s->user_reg, SPI_USER, MOSI)) {
             t.data = &s->data_reg[0];
