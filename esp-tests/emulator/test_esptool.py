@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from harness.capabilities import eval_requires
 from harness.qemu_runner import alloc_tcp_port, wait_for_tcp_port
 
 FLASH_SIZE_BYTES = 4 * 1024 * 1024
@@ -64,6 +65,14 @@ def test_esptool_read_mac(chip, qemu_launcher, tmp_path: Path):
         timeout=30.0,
     )
     assert f"Chip type:          {chip.esptool_chip_info}" in res.stdout
+    assert "Detected crystal freq" not in res.stdout + res.stderr
+    if eval_requires("SOC_XTAL_SUPPORT_48M == 1", chip.name):
+        expected_xtal = "48MHz"
+    elif eval_requires("SOC_XTAL_SUPPORT_32M == 1", chip.name):
+        expected_xtal = "32MHz"
+    else:
+        expected_xtal = "40MHz"
+    assert f"Crystal frequency:  {expected_xtal}" in res.stdout
 
 
 @pytest.mark.no_icount

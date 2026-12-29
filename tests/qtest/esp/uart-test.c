@@ -24,6 +24,7 @@ typedef enum {
 typedef struct {
     uint32_t base;
     UartLayout layout;
+    uint32_t xtal_hz;
 } UartInfo;
 
 /*
@@ -55,12 +56,23 @@ static UartInfo discover_uart0(QTestState *qts)
 
     if (strstr(qom, "/uart0 (esp_soc.uart)") != NULL) {
         info.layout = UART_LAYOUT_ESP32;
+        info.xtal_hz = 40000000;
     } else if (strstr(qom, "/uart0 (esp32s3_soc.uart)") != NULL) {
         info.layout = UART_LAYOUT_ESP32S3;
+        info.xtal_hz = 40000000;
     } else if (strstr(qom, "/uart0 (esp32c3_soc.uart)") != NULL) {
         info.layout = UART_LAYOUT_ESP32C3;
+        info.xtal_hz = 40000000;
     } else {
         info.layout = UART_LAYOUT_ESP32C6;
+        if (strstr(qom, "/uart0 (esp32c5_soc.uart)") != NULL) {
+            info.xtal_hz = 48000000;
+        } else if (strstr(qom, "/uart0 (esp32h2_soc.uart)") != NULL ||
+                   strstr(qom, "/uart0 (esp32h4_soc.uart)") != NULL) {
+            info.xtal_hz = 32000000;
+        } else {
+            info.xtal_hz = 40000000;
+        }
     }
 
     return info;
@@ -454,6 +466,84 @@ static void test_uart_tx_done(const void *data)
     qtest_quit(qts);
 }
 
+static void test_uart_autobaud(const void *data)
+{
+    const char *machine = data;
+    int sock_fd = -1;
+    g_autofree char *args = g_strdup_printf("-machine %s", machine);
+    QTestState *qts = qtest_init_with_serial(args, &sock_fd);
+    UartInfo u = discover_uart0(qts);
+
+    if (u.layout != UART_LAYOUT_ESP32C6) {
+        close(sock_fd);
+        qtest_quit(qts);
+        return;
+    }
+
+    /* Idle autobaud pulse counters read 0xfff and edge count reads 0 */
+    g_assert_cmpuint(esp_reg_readl(qts, u.base, A_ESP32C6_UART_RXD_CNT), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, u.base, A_ESP32C6_UART_LOWPULSE),
+                    ==, 0xfff);
+    g_assert_cmphex(esp_reg_readl(qts, u.base, A_ESP32C6_UART_HIGHPULSE),
+                    ==, 0xfff);
+
+    /* Enable autobaud and replicate the ROM's baud-rate detection formula */
+    esp_reg_writel(qts, u.base, A_ESP32C6_UART_CONF0_SYNC,
+                   R_ESP32C6_UART_CONF0_SYNC_AUTOBAUD_EN_MASK);
+    g_assert_cmpuint(esp_reg_readl(qts, u.base, A_ESP32C6_UART_RXD_CNT),
+                     >, 127);
+
+    uint32_t low =
+        esp_reg_readl(qts, u.base, A_ESP32C6_UART_LOWPULSE) & 0xfff;
+    uint32_t high =
+        esp_reg_readl(qts, u.base, A_ESP32C6_UART_HIGHPULSE) & 0xfff;
+
+    esp_reg_writel(qts, u.base, A_ESP32C6_UART_CONF0_SYNC, 0);
+    g_assert_cmpuint(esp_reg_readl(qts, u.base, A_ESP32C6_UART_RXD_CNT), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, u.base, A_ESP32C6_UART_LOWPULSE),
+                    ==, 0xfff);
+    g_assert_cmphex(esp_reg_readl(qts, u.base, A_ESP32C6_UART_HIGHPULSE),
+                    ==, 0xfff);
+
+    /*
+     * ROM computes clkdiv_fixed4 = ((low + high) << 3) + 16 and writes the
+     * integral and fractional fields to UART_CLKDIV. esptool estimates XTAL
+     * as (115200 * div_int) and warns if it differs from nominal by > 1 MHz.
+     */
+    uint32_t div_fixed = ((low + high) << 3) + 16;
+    uint32_t div_int = div_fixed >> 4;
+    uint32_t div_frag = div_fixed & 0xf;
+    uint64_t est_xtal = (uint64_t)div_int * 115200;
+    uint64_t diff = est_xtal > u.xtal_hz ? est_xtal - u.xtal_hz
+                                         : u.xtal_hz - est_xtal;
+    g_assert_cmpuint(diff, <=, 1000000);
+
+    uint32_t clkdiv_reg = FIELD_DP32(0, UART_CLKDIV, CLKDIV, div_int);
+    clkdiv_reg = FIELD_DP32(clkdiv_reg, UART_CLKDIV, CLKDIV_FRAG, div_frag);
+    esp_reg_writel(qts, u.base, A_UART_CLKDIV, clkdiv_reg);
+
+    /*
+     * Writing the autobaud divider must keep UART timing at ~115200 baud:
+     * a 100-bit RX timeout (~868 us) must not fire at 400 us and must fire
+     * by 2 ms.
+     */
+    uart_set_tout(qts, &u, true, 100);
+    esp_reg_writel(qts, u.base, A_UART_INT_CLR, 0xffffffff);
+    const uint8_t msg[4] = { 0xc0, 0x00, 0x08, 0x24 };
+    uart_send_bytes(qts, sock_fd, msg, sizeof(msg));
+    uart_wait_rx_cnt(qts, u.base, sizeof(msg));
+
+    qtest_clock_step(qts, 400000);
+    g_assert_cmpuint(uart_int_raw(qts, u.base) &
+                     R_UART_INT_RAW_RXFIFO_TOUT_MASK, ==, 0);
+    qtest_clock_step(qts, 2000000);
+    g_assert_cmpuint(uart_int_raw(qts, u.base) &
+                     R_UART_INT_RAW_RXFIFO_TOUT_MASK, !=, 0);
+
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
 static void add_uart_tests(const char *mname)
 {
     g_autofree char *thr_path =
@@ -464,6 +554,8 @@ static void add_uart_tests(const char *mname)
         g_strdup_printf("/esp/uart/%s/rx-overflow", mname);
     g_autofree char *tx_done_path =
         g_strdup_printf("/esp/uart/%s/tx-done", mname);
+    g_autofree char *autobaud_path =
+        g_strdup_printf("/esp/uart/%s/autobaud", mname);
 
     qtest_add_data_func_full(thr_path, g_strdup(mname),
                              test_uart_threshold_reset, g_free);
@@ -473,6 +565,8 @@ static void add_uart_tests(const char *mname)
                              test_uart_rx_overflow, g_free);
     qtest_add_data_func_full(tx_done_path, g_strdup(mname),
                              test_uart_tx_done, g_free);
+    qtest_add_data_func_full(autobaud_path, g_strdup(mname),
+                             test_uart_autobaud, g_free);
 }
 
 static void register_uart_tests(void)
