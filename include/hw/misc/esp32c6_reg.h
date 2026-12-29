@@ -20,6 +20,7 @@
 #define DR_REG_USB_SERIAL_JTAG_BASE             0x6000F000
 #define DR_REG_INTERRUPT_BASE                   0x60010000
 #define DR_REG_GDMA_BASE                        0x60080000
+#define DR_REG_SPI2_BASE                        0x60081000
 #define DR_REG_AES_BASE                         0x60088000
 #define DR_REG_SHA_BASE                         0x60089000
 #define DR_REG_ECC_MULT_BASE                    0x6008B000

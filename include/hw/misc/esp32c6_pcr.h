@@ -15,8 +15,11 @@
 #define ESP32C6_PCR(obj) OBJECT_CHECK(ESP32C6PcrState, (obj), TYPE_ESP32C6_PCR)
 
 #define ESP32C6_PCR_IO_SIZE 0x1000
+#define ESP32C6_PCR_GPSPI_RST_GPIO "esp32c6.pcr.gpspi-rst"
 
 typedef struct {
     SysBusDevice parent;
     MemoryRegion iomem;
+    uint32_t reg[ESP32C6_PCR_IO_SIZE / 4];
+    qemu_irq gpspi_rst;
 } ESP32C6PcrState;

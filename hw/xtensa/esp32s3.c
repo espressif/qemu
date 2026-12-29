@@ -46,6 +46,7 @@
 #include "elf.h"
 
 #include "hw/ssi/esp32s3_spi.h"
+#include "hw/ssi/esp_gpspi.h"
 #include "hw/misc/esp32s3_cache.h"
 #include "hw/char/esp32s3_uart.h"
 #include "hw/misc/esp32s3_rng.h"
@@ -134,6 +135,8 @@ typedef struct Esp32s3SocState {
 
     MemoryRegion cpu_specific_mem[ESP32S3_CPU_COUNT];
     ESP32S3SpiState spi1;
+    ESPGpspiState spi2;
+    ESPGpspiState spi3;
     ESP32S3CacheState cache;
     ESP32S3EfuseState efuse;
     ESP32S3ClockState clock;
@@ -353,6 +356,13 @@ static void esp32s3_soc_add_periph_device(MemoryRegion *dest, void* dev, hwaddr 
 }
 
 #define MB (1024*1024)
+
+static void esp32s3_periph_reset_request(void *opaque, int n, int level)
+{
+    if (level) {
+        device_cold_reset(DEVICE(opaque));
+    }
+}
 
 static void esp32s3_init_spi_flash(Esp32s3SocState *ms, BlockBackend* blk)
 {
@@ -746,6 +756,8 @@ static void esp32s3_machine_init(MachineState *machine)
 
     object_initialize_child(OBJECT(ss), "extmem", &ss->cache, TYPE_ESP32S3_CACHE);
     object_initialize_child(OBJECT(ss), "spi1", &ss->spi1, TYPE_ESP32S3_SPI);
+    object_initialize_child(OBJECT(ss), "spi2", &ss->spi2, TYPE_ESP_GPSPI);
+    object_initialize_child(OBJECT(ss), "spi3", &ss->spi3, TYPE_ESP_GPSPI);
     object_initialize_child(OBJECT(ss), "efuse", &ss->efuse, TYPE_ESP32S3_EFUSE);
     object_initialize_child(OBJECT(ss), "jtag", &ss->jtag, TYPE_ESP32C3_JTAG);
     object_initialize_child(OBJECT(ss), "gpio", &ss->gpio, TYPE_ESP32S3_GPIO);
@@ -921,6 +933,47 @@ static void esp32s3_machine_init(MachineState *machine)
                                         qdev_get_gpio_in(intmatrix_dev, ETS_DMA_OUT_CH0_INTR_SOURCE + i));
         }
    }
+
+    /* GP-SPI2 and GP-SPI3 */
+    {
+        struct {
+            ESPGpspiState *dev;
+            const char *bus_name;
+            hwaddr base;
+            int irq_src;
+            uint32_t cs_count;
+            uint32_t gdma_periph;
+            bool has_sct;
+        } gpspi_cfg[] = {
+            { &ss->spi2, "spi2", DR_REG_SPI2_BASE, ETS_SPI2_INTR_SOURCE,
+              6, GDMA_SPI2, true },
+            { &ss->spi3, "spi3", DR_REG_SPI3_BASE, ETS_SPI3_INTR_SOURCE,
+              3, GDMA_SPI3, false },
+        };
+
+        for (size_t i = 0; i < ARRAY_SIZE(gpspi_cfg); i++) {
+            DeviceState *dev = DEVICE(gpspi_cfg[i].dev);
+            SysBusDevice *sbd = SYS_BUS_DEVICE(gpspi_cfg[i].dev);
+
+            qdev_prop_set_string(dev, "bus-name", gpspi_cfg[i].bus_name);
+            qdev_prop_set_uint32(dev, "cs-count", gpspi_cfg[i].cs_count);
+            qdev_prop_set_uint32(dev, "gdma-periph", gpspi_cfg[i].gdma_periph);
+            qdev_prop_set_bit(dev, "has-sct", gpspi_cfg[i].has_sct);
+            qdev_prop_set_uint32(dev, "date", ESP_GPSPI_S3_DATE);
+            object_property_set_link(OBJECT(dev), "gdma", OBJECT(&ss->gdma),
+                                     &error_abort);
+            sysbus_realize(sbd, &error_fatal);
+            memory_region_add_subregion_overlap(sys_mem, gpspi_cfg[i].base,
+                                                sysbus_mmio_get_region(sbd, 0),
+                                                0);
+            sysbus_connect_irq(sbd, 0,
+                               qdev_get_gpio_in(intmatrix_dev,
+                                                gpspi_cfg[i].irq_src));
+            qdev_connect_gpio_out_named(DEVICE(&ss->clock),
+                ESP32S3_CLOCK_GPSPI_RST_GPIO, i,
+                qemu_allocate_irq(esp32s3_periph_reset_request, dev, 0));
+        }
+    }
 
     /* SHA realization */
     {

@@ -26,8 +26,10 @@
 
 #define H4_PCR_MSPI_CLK_CONF_REG   0x01C
 #define H4_PCR_INTMTX_CONF_REG     0x098
+#define H4_PCR_SPI2_CONF_REG       0x0C4
 #define H4_PCR_CPU_FREQ_CONF_REG   0x11C
 #define H4_PCR_CORE1_CONF_REG      0x188
+#define H4_PCR_SPI3_CONF_REG       0x19C
 #define H4_PCR_CORE1_CLK_EN        (1U << 0)
 #define H4_PCR_CORE1_RST_EN        (1U << 1)
 
@@ -167,6 +169,7 @@ static void esp32h4_pcr_write(void *opaque, hwaddr addr, uint64_t value,
     ESP32H4PcrState *s = ESP32H4_PCR(opaque);
 
     if (addr < ESP32H4_PCR_IO_SIZE) {
+        const uint32_t old = s->reg[addr / 4];
         s->reg[addr / 4] = (uint32_t)value;
 
         if (addr == H4_PCR_BUS_CLK_UPDATE_REG) {
@@ -181,6 +184,14 @@ static void esp32h4_pcr_write(void *opaque, hwaddr addr, uint64_t value,
 
         if (addr == H4_PCR_CORE1_CONF_REG) {
             qemu_set_irq(s->core1_run, esp32h4_core1_released(s) ? 1 : 0);
+        } else if (addr == H4_PCR_SPI2_CONF_REG) {
+            if (((uint32_t)value & ~old) & H4_PCR_RST_EN) {
+                qemu_irq_pulse(s->gpspi_rst[0]);
+            }
+        } else if (addr == H4_PCR_SPI3_CONF_REG) {
+            if (((uint32_t)value & ~old) & H4_PCR_RST_EN) {
+                qemu_irq_pulse(s->gpspi_rst[1]);
+            }
         }
     }
 }
@@ -215,6 +226,9 @@ static void esp32h4_pcr_init(Object *obj)
 
     qdev_init_gpio_out_named(DEVICE(s), &s->core1_run,
                              ESP32H4_PCR_CORE1_RUN_GPIO, 1);
+    qdev_init_gpio_out_named(DEVICE(s), s->gpspi_rst,
+                             ESP32H4_PCR_GPSPI_RST_GPIO,
+                             ESP32H4_GPSPI_RST_COUNT);
 }
 
 static void esp32h4_pcr_class_init(ObjectClass *klass, void *data)

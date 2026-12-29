@@ -23,6 +23,7 @@
 
 /* Peripheral 1 register base addresses */
 #define DR_REG_GDMA_BASE                        0x60080000
+#define DR_REG_SPI2_BASE                        0x60081000
 #define DR_REG_SHA_BASE                         0x60089000
 #define DR_REG_ECC_MULT_BASE                    0x6008B000
 #define DR_REG_ECDSA_BASE                       0x6008E000

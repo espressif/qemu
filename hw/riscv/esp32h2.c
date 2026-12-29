@@ -51,7 +51,9 @@
 #include "hw/misc/esp_ecdsa.h"
 #include "hw/timer/esp32h2_timg.h"
 #include "hw/timer/esp32h2_systimer.h"
+#include "hw/irq.h"
 #include "hw/ssi/esp32h2_spi.h"
+#include "hw/ssi/esp_gpspi.h"
 #include "hw/dma/esp32h2_gdma.h"
 
 #define ESP32H2_RESET_ADDRESS       0x40000000
@@ -81,6 +83,7 @@ struct Esp32H2MachineState {
     ESP32H2TimgState timg[2];
     ESP32H2SysTimerState systimer;
     ESP32H2SpiState spi1;
+    ESPGpspiState spi2;
     ESP32H2GdmaState gdma;
     ESP32H2ShaState sha;
     ESP32C6AesState aes;
@@ -121,6 +124,13 @@ static void esp32h2_reset_request(void *opaque, int n, int level)
 {
     if (level) {
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+    }
+}
+
+static void esp32h2_periph_reset_request(void *opaque, int n, int level)
+{
+    if (level) {
+        device_cold_reset(DEVICE(opaque));
     }
 }
 
@@ -328,6 +338,7 @@ static void esp32h2_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(machine), "timg1", &ms->timg[1], TYPE_ESP32H2_TIMG);
     object_initialize_child(OBJECT(machine), "systimer", &ms->systimer, TYPE_ESP32H2_SYSTIMER);
     object_initialize_child(OBJECT(machine), "spi1", &ms->spi1, TYPE_ESP32H2_SPI);
+    object_initialize_child(OBJECT(machine), "spi2", &ms->spi2, TYPE_ESP_GPSPI);
     object_initialize_child(OBJECT(machine), "jtag", &ms->jtag, TYPE_ESP32H2_JTAG);
     object_initialize_child(OBJECT(machine), "pcr", &ms->pcr, TYPE_ESP32H2_PCR);
     object_initialize_child(OBJECT(machine), "lp", &ms->lp, TYPE_ESP32H2_LP);
@@ -460,6 +471,30 @@ static void esp32h2_machine_init(MachineState *machine)
             qdev_connect_gpio_out_named(DEVICE(&ms->gdma), ESP_GDMA_IRQ_OUT_NAME, i,
                                         qdev_get_gpio_in(intmatrix_dev, H2_ETS_DMA_OUT_CH0_INTR_SOURCE + i));
         }
+    }
+
+    /* GP-SPI2 */
+    {
+        DeviceState *dev = DEVICE(&ms->spi2);
+        SysBusDevice *sbd = SYS_BUS_DEVICE(&ms->spi2);
+
+        qdev_prop_set_string(dev, "bus-name", "spi2");
+        qdev_prop_set_uint32(dev, "cs-count", 6);
+        qdev_prop_set_uint32(dev, "gdma-periph", GDMA_SPI2);
+        qdev_prop_set_bit(dev, "has-sct", true);
+        qdev_prop_set_uint32(dev, "date", ESP_GPSPI_C6_DATE);
+        object_property_set_link(OBJECT(dev), "gdma", OBJECT(&ms->gdma),
+                                 &error_abort);
+        sysbus_realize(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        sysbus_connect_irq(sbd, 0,
+                           qdev_get_gpio_in(intmatrix_dev,
+                                            H2_ETS_SPI2_INTR_SOURCE));
+        qdev_connect_gpio_out_named(DEVICE(&ms->pcr),
+                                    ESP32H2_PCR_GPSPI_RST_GPIO, 0,
+                                    qemu_allocate_irq(
+                                        esp32h2_periph_reset_request, dev, 0));
     }
 
     /* SHA */

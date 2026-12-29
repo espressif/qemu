@@ -15,11 +15,13 @@
 #define ESP32C5_PCR(obj) OBJECT_CHECK(ESP32C5PcrState, (obj), TYPE_ESP32C5_PCR)
 
 #define ESP32C5_PCR_IO_SIZE 0x1000
+#define ESP32C5_PCR_GPSPI_RST_GPIO "esp32c5.pcr.gpspi-rst"
 
 typedef struct {
     SysBusDevice parent;
     MemoryRegion iomem;
     uint32_t reg[ESP32C5_PCR_IO_SIZE / 4];
+    qemu_irq gpspi_rst;
     /* Called with the CPU frequency in Hz at reset and when the guest changes it */
     void (*cpu_freq_changed)(void *opaque, uint32_t freq_hz);
     void *cpu_freq_opaque;

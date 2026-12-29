@@ -16,9 +16,11 @@
 
 #define ESP32H2_PCR_IO_SIZE   0x400
 #define ESP32H2_PCR_REG_COUNT (ESP32H2_PCR_IO_SIZE / 4)
+#define ESP32H2_PCR_GPSPI_RST_GPIO "esp32h2.pcr.gpspi-rst"
 
 typedef struct {
     SysBusDevice parent;
     MemoryRegion iomem;
     uint32_t regs[ESP32H2_PCR_REG_COUNT];
+    qemu_irq gpspi_rst;
 } ESP32H2PcrState;

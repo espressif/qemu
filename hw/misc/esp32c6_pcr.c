@@ -10,6 +10,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/module.h"
+#include "hw/irq.h"
 #include "hw/sysbus.h"
 #include "hw/registerfields.h"
 #include "hw/misc/esp32c6_pcr.h"
@@ -26,6 +27,8 @@ REG32(PCR_MSPI_CLK_CONF, 0x01C)
     FIELD(PCR_MSPI_CLK_CONF, FAST_LS_DIV_NUM, 0,  8)
     FIELD(PCR_MSPI_CLK_CONF, FAST_HS_DIV_NUM, 8,  8)
 REG32(SYSCON_RND_DATA,   0x0B0)
+REG32(PCR_SPI2_CONF,     0x0C0)
+    FIELD(PCR_SPI2_CONF, RST_EN, 1, 1)
 REG32(PCR_SYSCLK_CONF,   0x110)
     FIELD(PCR_SYSCLK_CONF, HS_DIV_NUM,    8,  8)
     FIELD(PCR_SYSCLK_CONF, SOC_CLK_SEL,   16, 2)
@@ -49,6 +52,8 @@ REG32(SYSCON_ORIGIN,     0x3F8) /* QEMU magic identifier "QEMU" */
 
 static uint64_t esp32c6_pcr_read(void *opaque, hwaddr addr, unsigned int size)
 {
+    ESP32C6PcrState *s = ESP32C6_PCR(opaque);
+
     switch (addr) {
     case A_PCR_MSPI_CLK_CONF: {
         uint32_t r = 0;
@@ -82,13 +87,23 @@ static uint64_t esp32c6_pcr_read(void *opaque, hwaddr addr, unsigned int size)
         return SYSCON_ORIGIN_QEMU_MAGIC;
 
     default:
-        return 0;
+        return addr < ESP32C6_PCR_IO_SIZE ? s->reg[addr / 4] : 0;
     }
 }
 
 static void esp32c6_pcr_write(void *opaque, hwaddr addr, uint64_t value,
                               unsigned int size)
 {
+    ESP32C6PcrState *s = ESP32C6_PCR(opaque);
+
+    if (addr < ESP32C6_PCR_IO_SIZE) {
+        const uint32_t old = s->reg[addr / 4];
+        s->reg[addr / 4] = (uint32_t)value;
+        if (addr == A_PCR_SPI2_CONF &&
+            (((uint32_t)value & ~old) & R_PCR_SPI2_CONF_RST_EN_MASK)) {
+            qemu_irq_pulse(s->gpspi_rst);
+        }
+    }
 }
 
 static const MemoryRegionOps esp32c6_pcr_ops = {
@@ -106,10 +121,22 @@ static void esp32c6_pcr_init(Object *obj)
                           TYPE_ESP32C6_PCR, ESP32C6_PCR_IO_SIZE);
 
     sysbus_init_mmio(sbd, &s->iomem);
+    qdev_init_gpio_out_named(DEVICE(s), &s->gpspi_rst,
+                             ESP32C6_PCR_GPSPI_RST_GPIO, 1);
+}
+
+static void esp32c6_pcr_reset_hold(Object *obj, ResetType type)
+{
+    ESP32C6PcrState *s = ESP32C6_PCR(obj);
+
+    memset(s->reg, 0, sizeof(s->reg));
 }
 
 static void esp32c6_pcr_class_init(ObjectClass *klass, void *data)
 {
+    ResettableClass *rc = RESETTABLE_CLASS(klass);
+
+    rc->phases.hold = esp32c6_pcr_reset_hold;
 }
 
 static const TypeInfo esp32c6_pcr_info = {

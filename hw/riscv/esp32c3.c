@@ -39,7 +39,9 @@
 #include "hw/misc/esp32c3_sha.h"
 #include "hw/timer/esp32c3_timg.h"
 #include "hw/timer/esp32c3_systimer.h"
+#include "hw/irq.h"
 #include "hw/ssi/esp32c3_spi.h"
+#include "hw/ssi/esp_gpspi.h"
 #include "hw/misc/esp32c3_rtc_cntl.h"
 #include "hw/misc/esp32c3_aes.h"
 #include "hw/misc/esp32c3_rsa.h"
@@ -86,6 +88,7 @@ struct Esp32C3MachineState {
     ESP32C3TimgState timg[2];
     ESP32C3SysTimerState systimer;
     ESP32C3SpiState spi1;
+    ESPGpspiState spi2;
     ESP32C3RtcCntlState rtccntl;
     ESP32C3UsbJtagState jtag;
     ESPRgbState rgb;
@@ -195,6 +198,13 @@ static void esp32c3_reset_request(void* opaque, int n, int level)
     }
 }
 
+
+static void esp32c3_periph_reset_request(void *opaque, int n, int level)
+{
+    if (level) {
+        device_cold_reset(DEVICE(opaque));
+    }
+}
 
 static void esp32c3_init_spi_flash(Esp32C3MachineState *ms, BlockBackend* blk)
 {
@@ -423,6 +433,7 @@ static void esp32c3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(machine), "timg1", &ms->timg[1], TYPE_ESP32C3_TIMG);
     object_initialize_child(OBJECT(machine), "systimer", &ms->systimer, TYPE_ESP32C3_SYSTIMER);
     object_initialize_child(OBJECT(machine), "spi1", &ms->spi1, TYPE_ESP32C3_SPI);
+    object_initialize_child(OBJECT(machine), "spi2", &ms->spi2, TYPE_ESP_GPSPI);
     object_initialize_child(OBJECT(machine), "rtccntl", &ms->rtccntl, TYPE_ESP32C3_RTC_CNTL);
     object_initialize_child(OBJECT(machine), "jtag", &ms->jtag, TYPE_ESP32C3_JTAG);
     object_initialize_child(OBJECT(machine), "rgb", &ms->rgb, TYPE_ESP_RGB);
@@ -584,6 +595,31 @@ static void esp32c3_machine_init(MachineState *machine)
                                         qdev_get_gpio_in(intmatrix_dev, ETS_DMA_CH0_INTR_SOURCE + i));
         }
 
+    }
+
+    /* GP-SPI2 */
+    {
+        DeviceState *dev = DEVICE(&ms->spi2);
+        SysBusDevice *sbd = SYS_BUS_DEVICE(&ms->spi2);
+
+        qdev_prop_set_string(dev, "bus-name", "spi2");
+        qdev_prop_set_uint32(dev, "cs-count", 6);
+        qdev_prop_set_uint32(dev, "gdma-periph", GDMA_SPI2);
+        qdev_prop_set_bit(dev, "has-sct", true);
+        qdev_prop_set_bit(dev, "c3-layout", true);
+        qdev_prop_set_uint32(dev, "date", ESP_GPSPI_C3_DATE);
+        object_property_set_link(OBJECT(dev), "gdma", OBJECT(&ms->gdma),
+                                 &error_abort);
+        sysbus_realize(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        sysbus_connect_irq(sbd, 0,
+                           qdev_get_gpio_in(intmatrix_dev,
+                                            ETS_SPI2_INTR_SOURCE));
+        qdev_connect_gpio_out_named(DEVICE(&ms->clock),
+                                    ESP32C3_CLOCK_GPSPI_RST_GPIO, 0,
+                                    qemu_allocate_irq(
+                                        esp32c3_periph_reset_request, dev, 0));
     }
 
     /* SHA realization */

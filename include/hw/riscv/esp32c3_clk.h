@@ -20,6 +20,7 @@
 
 
 #define ESP32C3_SYSTEM_CPU_INTR_COUNT   4
+#define ESP32C3_CLOCK_GPSPI_RST_GPIO    "esp32c3.clk.gpspi-rst"
 
 /**
  * Value for SYSTEM_SOC_CLK_SEL
@@ -57,10 +58,13 @@ typedef struct ESP32C3ClockState {
 
     /* IRQs for crosscore interrupts */
     qemu_irq irqs[ESP32C3_SYSTEM_CPU_INTR_COUNT];
+    qemu_irq gpspi_rst;
 
     /* Bitmap that keeps the level of the IRQs */
     uint32_t levels;
 
+    uint32_t perip_clk_en0;
+    uint32_t perip_rst_en0;
     uint32_t sys_ext_dev_enc_dec_ctrl;
 } ESP32C3ClockState;
 

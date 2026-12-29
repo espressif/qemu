@@ -10,6 +10,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/module.h"
+#include "hw/irq.h"
 #include "hw/sysbus.h"
 #include "hw/misc/esp32h2_pcr.h"
 #include <stdlib.h>
@@ -166,12 +167,16 @@ static void esp32h2_pcr_write(void *opaque, hwaddr addr, uint64_t value,
         return;
     }
 
+    const uint32_t old = s->regs[addr / 4];
     const PcrConfReg *cr = find_conf_reg(addr);
     if (cr) {
         val |= cr->ready_mask;
     }
 
     s->regs[addr / 4] = val;
+    if (addr == PCR_SPI2_CONF_REG && ((val & ~old) & BIT(1))) {
+        qemu_irq_pulse(s->gpspi_rst);
+    }
 }
 
 static const MemoryRegionOps esp32h2_pcr_ops = {
@@ -189,6 +194,8 @@ static void esp32h2_pcr_init(Object *obj)
                           TYPE_ESP32H2_PCR, ESP32H2_PCR_IO_SIZE);
 
     sysbus_init_mmio(sbd, &s->iomem);
+    qdev_init_gpio_out_named(DEVICE(s), &s->gpspi_rst,
+                             ESP32H2_PCR_GPSPI_RST_GPIO, 1);
 
     memset(s->regs, 0, sizeof(s->regs));
     for (size_t i = 0; i < ARRAY_SIZE(pcr_conf_regs); i++) {

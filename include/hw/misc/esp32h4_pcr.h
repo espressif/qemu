@@ -21,12 +21,15 @@
  * set PCR_CORE1_CONF.CORE1_CLK_EN and cleared PCR_CORE1_CONF.CORE1_RST_EN.
  */
 #define ESP32H4_PCR_CORE1_RUN_GPIO "esp32h4.pcr.core1-run"
+#define ESP32H4_PCR_GPSPI_RST_GPIO "esp32h4.pcr.gpspi-rst"
+#define ESP32H4_GPSPI_RST_COUNT 2
 
 typedef struct ESP32H4PcrState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     uint32_t reg[ESP32H4_PCR_IO_SIZE / 4];
     qemu_irq core1_run;
+    qemu_irq gpspi_rst[ESP32H4_GPSPI_RST_COUNT];
     void (*cpu_freq_changed)(void *opaque, uint32_t freq_hz);
     void *cpu_freq_opaque;
 } ESP32H4PcrState;

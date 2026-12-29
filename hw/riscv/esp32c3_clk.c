@@ -56,6 +56,12 @@ static uint64_t esp32c3_clock_read(void *opaque, hwaddr addr, unsigned int size)
         case A_SYSTEM_CPU_PER_CONF:
             r = s->cpuperconf;
             break;
+        case A_SYSTEM_PERIP_CLK_EN0:
+            r = s->perip_clk_en0;
+            break;
+        case A_SYSTEM_PERIP_RST_EN0:
+            r = s->perip_rst_en0;
+            break;
         case A_SYSTEM_SYSCLK_CONF:
             r = s->sysclk;
             break;
@@ -89,6 +95,17 @@ static void esp32c3_clock_write(void *opaque, hwaddr addr, uint64_t value,
     ESP32C3ClockState *s = ESP32C3_CLOCK(opaque);
 
     switch(addr) {
+        case A_SYSTEM_PERIP_CLK_EN0:
+            s->perip_clk_en0 = value;
+            break;
+        case A_SYSTEM_PERIP_RST_EN0: {
+            const uint32_t rising = (uint32_t)value & ~s->perip_rst_en0;
+            s->perip_rst_en0 = value;
+            if (rising & R_SYSTEM_PERIP_RST_EN0_SPI2_RST_MASK) {
+                qemu_irq_pulse(s->gpspi_rst);
+            }
+            break;
+        }
         case A_SYSTEM_CPU_INTR_FROM_CPU_0:
         case A_SYSTEM_CPU_INTR_FROM_CPU_1:
         case A_SYSTEM_CPU_INTR_FROM_CPU_2:
@@ -135,6 +152,8 @@ static void esp32c3_clock_reset_hold(Object *obj, ResetType type)
      * divider 1/1, source the internal 8 MHz oscillator. */
     s->bt_lpck_div_int = 0xFF;
     s->bt_lpck_div_frac = 0x02001001;
+    s->perip_clk_en0 = 0;
+    s->perip_rst_en0 = 0;
 
     /* Initialize the IRQs */
     s->levels = 0;
@@ -162,6 +181,8 @@ static void esp32c3_clock_init(Object *obj)
     for (uint64_t i = 0; i < ESP32C3_SYSTEM_CPU_INTR_COUNT; i++) {
         sysbus_init_irq(sbd, &s->irqs[i]);
     }
+    qdev_init_gpio_out_named(DEVICE(s), &s->gpspi_rst,
+                             ESP32C3_CLOCK_GPSPI_RST_GPIO, 1);
 }
 
 static void esp32c3_clock_class_init(ObjectClass *klass, void *data)

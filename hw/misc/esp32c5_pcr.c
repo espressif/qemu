@@ -10,6 +10,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/module.h"
+#include "hw/irq.h"
 #include "hw/sysbus.h"
 #include "hw/misc/esp32c5_pcr.h"
 #include "hw/timer/esp_timg.h"
@@ -17,6 +18,7 @@
 #include <time.h>
 
 #define A_SYSCON_RND_DATA_REG   0x0B0
+#define PCR_SPI2_CONF_REG       0x0C4
 #define PCR_SYSCLK_CONF_REG     0x110
 #define PCR_CPU_FREQ_CONF_REG   0x118
 #define PCR_MSPI_CLK_CONF_REG   0x01C
@@ -129,6 +131,7 @@ static void esp32c5_pcr_write(void *opaque, hwaddr addr, uint64_t value,
     ESP32C5PcrState *s = ESP32C5_PCR(opaque);
 
     if (addr < ESP32C5_PCR_IO_SIZE) {
+        const uint32_t old = s->reg[addr / 4];
         s->reg[addr / 4] = (uint32_t)value;
 
         if (addr == PCR_BUS_CLK_UPDATE_REG) {
@@ -139,6 +142,10 @@ static void esp32c5_pcr_write(void *opaque, hwaddr addr, uint64_t value,
             esp32c5_pcr_update_cpu_freq(s);
         } else if (addr == PCR_CPU_FREQ_CONF_REG) {
             esp32c5_pcr_update_cpu_freq(s);
+        } else if (addr == PCR_SPI2_CONF_REG) {
+            if (((uint32_t)value & ~old) & PCR_RST_EN) {
+                qemu_irq_pulse(s->gpspi_rst);
+            }
         }
     }
 }
@@ -158,6 +165,8 @@ static void esp32c5_pcr_init(Object *obj)
                           TYPE_ESP32C5_PCR, ESP32C5_PCR_IO_SIZE);
 
     sysbus_init_mmio(sbd, &s->iomem);
+    qdev_init_gpio_out_named(DEVICE(s), &s->gpspi_rst,
+                             ESP32C5_PCR_GPSPI_RST_GPIO, 1);
 
 }
 

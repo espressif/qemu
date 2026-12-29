@@ -23,6 +23,8 @@
 
 #define DR_REG_GPSPI2_BASE                      0x60010000
 #define DR_REG_GPSPI3_BASE                      0x60011000
+#define DR_REG_SPI2_BASE                        DR_REG_GPSPI2_BASE
+#define DR_REG_SPI3_BASE                        DR_REG_GPSPI3_BASE
 #define DR_REG_UART_BASE                        0x60012000
 #define DR_REG_UART0_BASE                       DR_REG_UART_BASE
 #define DR_REG_UART1_BASE                       0x60013000
@@ -100,6 +102,8 @@
 #define H4_ETS_DMA_OUT_CH2_INTR_SOURCE          88
 #define H4_ETS_DMA_OUT_CH3_INTR_SOURCE          89
 #define H4_ETS_DMA_OUT_CH4_INTR_SOURCE          90
+#define H4_ETS_SPI2_INTR_SOURCE                 91
+#define H4_ETS_SPI3_INTR_SOURCE                 92
 #define H4_ETS_SHA_INTR_SOURCE                  94
 #define H4_ETS_AES_INTR_SOURCE                   93
 #define H4_ETS_ECC_INTR_SOURCE                   95
