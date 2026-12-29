@@ -90,6 +90,7 @@ typedef struct ESPUARTState {
     bool rxfifo_tout;
     /* A byte was lost because the RX FIFO was full. */
     bool rxfifo_ovf;
+    bool tx_done;
     /* Property. False: a full FIFO stops the chardev being read, so no input is
      * lost. True: input arrives at the baud rate on the virtual clock and can
      * overflow the FIFO, as on a board. Without -icount the virtual clock runs
