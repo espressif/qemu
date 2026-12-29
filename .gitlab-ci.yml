@@ -45,7 +45,7 @@ generate_version:
     - ninja -C build install
     - |
       if [[ "$TARGET" == *-softmmu ]]; then
-        make -C build check-report-esp-qtest.junit.xml
+        make -C build -j$(nproc) check-report-qtest.junit.xml
       fi
 
     - find ./install/qemu/share/qemu -maxdepth 1 -mindepth 1 -not -name 'esp*.bin' -exec rm -rfv {} \;
@@ -63,9 +63,9 @@ generate_version:
     paths:
       - dist/qemu-*.tar.xz
       - dist/archive_name_*
-      - build/meson-logs/check-report-esp-qtest.txt
+      - build/meson-logs/check-report-qtest.txt
     reports:
-      junit: build/check-report-esp-qtest.junit.xml
+      junit: build/check-report-qtest.junit.xml
     expire_in: 1 week
 
 # these build jobs names are used in needs:project in idf/qemu-tests
