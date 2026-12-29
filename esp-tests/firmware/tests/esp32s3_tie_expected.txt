@@ -1,0 +1,279 @@
+++++++++++++++++++++++++++++++++++++++++
+Read accx:
+Read qacc:
+q0 =  0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+q1 =  0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f,
+q2 =  0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf,
+q3 =  0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf,
+q4 =  0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
+q5 =  0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf,
+q6 =  0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef,
+q7 =  0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+a2 = 4
+q0 =  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+q1 =  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+a2 = 4, a3 = 5
+Qacc_L:  00ff, 00fe, 00fd, 00fc, 00fb, 00fa, 00f9, 00f8,
+Qacc_H:  00f7, 00f6, 00f5, 00f4, 00f3, 00f2, 00f1, 00f0,
+Qacc_L:  ffffffef, ffffffee, ffffffed, ffffffec, ffffffeb, ffffffea, ffffffe9, ffffffe8,
+Qacc_H:  ffffffe7, ffffffe6, ffffffe5, ffffffe4, ffffffe3, ffffffe2, ffffffe1, ffffffe0,
+Qacc_L:  0000feff, 0000fcfd, 0000fafb, 0000f8f9,
+Qacc_H:  0000f6f7, 0000f4f5, 0000f2f3, 0000f0f1,
+Qacc_L:  ffffeeef, ffffeced, ffffeaeb, ffffe8e9,
+Qacc_H:  ffffe6e7, ffffe4e5, ffffe2e3, ffffe0e1,
+Qacc_L:  00ff, 00fe, 00fd, 00fc, 00fb, 00fa, 00f9, 00f8,
+Qacc_H:  00f7, 00f6, 00f5, 00f4, 00f3, 00f2, 00f1, 00f0,
+Qacc_L:  ffffffef, ffffffee, ffffffed, ffffffec, ffffffeb, ffffffea, ffffffe9, ffffffe8,
+Qacc_H:  ffffffe7, ffffffe6, ffffffe5, ffffffe4, ffffffe3, ffffffe2, ffffffe1, ffffffe0,
+Qacc_L:  0000feff, 0000fcfd, 0000fafb, 0000f8f9,
+Qacc_H:  0000f6f7, 0000f4f5, 0000f2f3, 0000f0f1,
+Qacc_L:  ffffeeef, ffffeced, ffffeaeb, ffffe8e9,
+Qacc_H:  ffffe6e7, ffffe4e5, ffffe2e3, ffffe0e1,
+ee.vldbc.8.ip pass
+ee.vldbc.16.ip pass
+ee.vldbc.32.ip pass
+ee.vldbc.8.xp pass
+ee.vldbc.16.ip pass
+ee.vldbc.32.ip pass
+ee.vldhbc.16.incp pass
+ee.vst.[l/h].64.[ip/xp] has 0 errors
+ee.[ldf/stf].[128/64].[ip/xp] has 0 errors
+test_translate_zero has 0 errors
+translate_wrur has 0 errors
+Qacc_L:  0001, 0002, 0003, 0004, 0005, 0006, 0007, 0008,
+Qacc_H:  0009, 000a, 000b, 000c, 000d, 000e, 000f, 0010,
+Qacc_L:  0011, 0012, 0013, 0014, 0015, 0016, 0017, 0018,
+Qacc_H:  0019, 001a, 001b, 001c, 001d, 001e, 001f, 0020,
+Qacc_L:  0021, 0022, 0023, 0024, 0025, 0026, 0027, 0028,
+Qacc_H:  0029, 002a, 002b, 002c, 002d, 002e, 002f, 0030,
+Qacc_L:  0031, 0032, 0033, 0034, 0035, 0036, 0037, 0038,
+Qacc_H:  0039, 003a, 003b, 003c, 003d, 003e, 003f, 0040,
+Qacc_L:  0041, 0042, 0043, 0044, 0045, 0046, 0047, 0048,
+Qacc_H:  0049, 004a, 004b, 004c, 004d, 004e, 004f, 0050,
+Qacc_L:  0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058,
+Qacc_H:  0059, 005a, 005b, 005c, 005d, 005e, 005f, 0060,
+Qacc_L:  0061, 0062, 0063, 0064, 0065, 0066, 0067, 0068,
+Qacc_H:  0069, 006a, 006b, 006c, 006d, 006e, 006f, 0070,
+Qacc_L:  0071, 0072, 0073, 0074, 0075, 0076, 0077, 0078,
+Qacc_H:  0079, 007a, 007b, 007c, 007d, 007e, 007f, 0080,
+Qacc_L:  0001, 0002, 0003, 0004, 0005, 0006, 0007, 0008,
+Qacc_H:  0009, 000a, 000b, 000c, 000d, 000e, 000f, 0010,
+Qacc_L:  0011, 0012, 0013, 0014, 0015, 0016, 0017, 0018,
+Qacc_H:  0019, 001a, 001b, 001c, 001d, 001e, 001f, 0020,
+Qacc_L:  0021, 0022, 0023, 0024, 0025, 0026, 0027, 0028,
+Qacc_H:  0029, 002a, 002b, 002c, 002d, 002e, 002f, 0030,
+Qacc_L:  0031, 0032, 0033, 0034, 0035, 0036, 0037, 0038,
+Qacc_H:  0039, 003a, 003b, 003c, 003d, 003e, 003f, 0040,
+Qacc_L:  0041, 0042, 0043, 0044, 0045, 0046, 0047, 0048,
+Qacc_H:  0049, 004a, 004b, 004c, 004d, 004e, 004f, 0050,
+Qacc_L:  0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058,
+Qacc_H:  0059, 005a, 005b, 005c, 005d, 005e, 005f, 0060,
+Qacc_L:  0061, 0062, 0063, 0064, 0065, 0066, 0067, 0068,
+Qacc_H:  0069, 006a, 006b, 006c, 006d, 006e, 006f, 0070,
+Qacc_L:  0071, 0072, 0073, 0074, 0075, 0076, 0077, 0078,
+Qacc_H:  0079, 007a, 007b, 007c, 007d, 007e, 007f, ffffff80,
+Qacc_L:  00000201, 00000403, 00000605, 00000807,
+Qacc_H:  00000a09, 00000c0b, 00000e0d, 0000100f,
+Qacc_L:  00001211, 00001413, 00001615, 00001817,
+Qacc_H:  00001a19, 00001c1b, 00001e1d, 0000201f,
+Qacc_L:  00002221, 00002423, 00002625, 00002827,
+Qacc_H:  00002a29, 00002c2b, 00002e2d, 0000302f,
+Qacc_L:  00003231, 00003433, 00003635, 00003837,
+Qacc_H:  00003a39, 00003c3b, 00003e3d, 0000403f,
+Qacc_L:  00004241, 00004443, 00004645, 00004847,
+Qacc_H:  00004a49, 00004c4b, 00004e4d, 0000504f,
+Qacc_L:  00005251, 00005453, 00005655, 00005857,
+Qacc_H:  00005a59, 00005c5b, 00005e5d, 0000605f,
+Qacc_L:  00006261, 00006463, 00006665, 00006867,
+Qacc_H:  00006a69, 00006c6b, 00006e6d, 0000706f,
+Qacc_L:  00007271, 00007473, 00007675, 00007877,
+Qacc_H:  00007a79, 00007c7b, 00007e7d, 0000807f,
+Qacc_L:  00000201, 00000403, 00000605, 00000807,
+Qacc_H:  00000a09, 00000c0b, 00000e0d, 0000100f,
+Qacc_L:  00001211, 00001413, 00001615, 00001817,
+Qacc_H:  00001a19, 00001c1b, 00001e1d, 0000201f,
+Qacc_L:  00002221, 00002423, 00002625, 00002827,
+Qacc_H:  00002a29, 00002c2b, 00002e2d, 0000302f,
+Qacc_L:  00003231, 00003433, 00003635, 00003837,
+Qacc_H:  00003a39, 00003c3b, 00003e3d, 0000403f,
+Qacc_L:  00004241, 00004443, 00004645, 00004847,
+Qacc_H:  00004a49, 00004c4b, 00004e4d, 0000504f,
+Qacc_L:  00005251, 00005453, 00005655, 00005857,
+Qacc_H:  00005a59, 00005c5b, 00005e5d, 0000605f,
+Qacc_L:  00006261, 00006463, 00006665, 00006867,
+Qacc_H:  00006a69, 00006c6b, 00006e6d, 0000706f,
+Qacc_L:  00007271, 00007473, 00007675, 00007877,
+Qacc_H:  00007a79, 00007c7b, 00007e7d, ffff807f,
+translate_movi_s3 ee.movi.32.q has 0 errors
+vzip/vunzip  has 0 errors
+ee.vadds.s8 has 0 errors
+ee.vadds.s16 has 0 errors
+ee.vadds.s32 has 0 errors
+ee.vadds.s8.ld.incp has 0 errors
+ee.vadds.s16.ld.incp has 0 errors
+ee.vadds.s32.ld.incp has 0 errors
+ee.vadds.s8.st.incp has 0 errors
+ee.vadds.s16.st.incp has 0 errors
+ee.vadds.s32.st.incp has 0 errors
+ee.vsubs.s8 has 0 errors
+ee.vsubs.s16 has 0 errors
+ee.vsubs.s32 has 0 errors
+ee.vmul.s8 has 0 errors
+ee.vmul.u8 has 0 errors
+ee.vmul.s16 has 0 errors
+ee.vmul.u16 has 0 errors
+ee.vmul.s8.ld.incp has 0 errors
+ee.vmul.u8.ld.incp has 0 errors
+ee.vmul.s16.ld.incp has 0 errors
+ee.vmul.u16.ld.incp has 0 errors
+ee.vmul.s8.st.incp has 0 errors
+ee.vmul.u8.st.incp has 0 errors
+ee.vmul.s16.st.incp has 0 errors
+ee.vmul.u16.st.incp has 0 errors
+ee.cmul.s16 has 0 errors
+ee.cmul.s16.ld.incp has 0 errors
+ee.cmul.s16.st.incp has 0 errors
+acct_local = 000000000040
+ee.vmulas.s8.accx has 0 errors
+acct_local = 000000000040
+ee.vmulas.u8.accx has 0 errors
+acct_local = 000000204020
+ee.vmulas.s16.accx has 0 errors
+acct_local = 000000204020
+ee.vmulas.u16.accx has 0 errors
+acct_local = 000000000200
+ee.vmulas.s8.accx.ld.ip has 0 errors
+acct_local = 000000000200
+ee.vmulas.u8.accx.ld.ip has 0 errors
+acct_local = 000001020100
+ee.vmulas.s16.accx.ld.ip has 0 errors
+acct_local = 000001020100
+ee.vmulas.u16.accx.ld.ip has 0 errors
+acct_local = 000000000200
+ee.vmulas.s8.accx.ld.xp has 0 errors
+acct_local = 000000000200
+ee.vmulas.u8.accx.ld.xp has 0 errors
+acct_local = 000001020100
+ee.vmulas.s16.accx.ld.xp has 0 errors
+acct_local = 000001020100
+ee.vmulas.u16.accx.ld.xp has 0 errors
+acct_local = 000000000200
+ee.vmulas.s8.accx.ld.ip.qup has 0 errors
+acct_local = 000000000200
+ee.vmulas.u8.accx.ld.ip.qup has 0 errors
+acct_local = 000001020100
+ee.vmulas.s16.accx.ld.ip.qup has 0 errors
+acct_local = 000001020100
+ee.vmulas.u16.accx.ld.ip.qup has 0 errors
+acct_local = 000000000200
+ee.vmulas.s8.accx.ld.xp.qup has 0 errors
+acct_local = 000000000200
+ee.vmulas.u8.accx.ld.ip.qup has 0 errors
+acct_local = 000001020100
+ee.vmulas.s16.accx.ld.xp.qup has 0 errors
+acct_local = 000001020100
+ee.vmulas.u16.accx.ld.xp.qup has 0 errors
+ee.vmulas.s8.qacc has 0 errors
+ee.vmulas.u8.qacc has 0 errors
+ee.vmulas.s16.qacc has 0 errors
+ee.vmulas.s16.qacc has 0 errors
+ee.vmulas.s8.qacc.ld.ip has 0 errors
+ee.vmulas.u8.qacc.ld.ip has 0 errors
+ee.vmulas.s16.qacc.ld.ip has 0 errors
+ee.vmulas.u16.qacc.ld.ip has 0 errors
+ee.vmulas.s8.qacc.ld.xp has 0 errors
+ee.vmulas.u8.qacc.ld.xp has 0 errors
+ee.vmulas.s16.qacc.ld.xp has 0 errors
+ee.vmulas.u16.qacc.ld.xp has 0 errors
+ee.vmulas.s8.qacc.ldbc.incp has 0 errors
+ee.vmulas.u8.qacc.ldbc.incp has 0 errors
+ee.vmulas.s16.qacc.ldbc.incp has 0 errors
+ee.vmulas.u16.qacc.ldbc.incp has 0 errors
+ee.vmulas.s8.qacc.ld.ip,qup has 0 errors
+ee.vmulas.u8.qacc.ld.ip.qup has 0 errors
+ee.vmulas.s16.qacc.ld.ip.qup has 0 errors
+ee.vmulas.u16.qacc.ld.ip.qup has 0 errors
+ee.vmulas.s8.qacc.ld.xp.qup has 0 errors
+ee.vmulas.u8.qacc.ld.xp.qup has 0 errors
+ee.vmulas.s16.qacc.ld.xp.qup has 0 errors
+ee.vmulas.u16.qacc.ld.xp.qup has 0 errors
+ee.vmulas.s8.qacc.ldbc.incp.qup has 0 errors
+ee.vmulas.u8.qacc.ldbc.incp.qup has 0 errors
+ee.vmulas.s16.qacc.ldbc.incp.qup has 0 errors
+ee.vmulas.u16.qacc.ldbc.incp.qup has 0 errors
+ee.vsmulas.s8.qacc has 0 errors
+ee.vsmulas.s16.qacc has 0 errors
+ee.vsmulas.s8.qaccld.incp has 0 errors
+ee.vsmulas.s16.qacc.ld.incp has 0 errors
+Qacc_L:  0000, 0000, 0000, 0000, 0000, 0000, 0000, 0000,
+Qacc_H:  0000, 0000, 0000, 0000, 0000, 0000, 0000, 0000,
+ee.srcmb.s8.qacc has 0 errors
+Qacc_L:  00001020, 00001020, 00001020, 00001020,
+Qacc_H:  00001020, 00001020, 00001020, 00001020,
+ee.srcmb.s16.qacc has 0 errors
+ee.vprelu.s8 has 0 errors
+ee.vprelu.s16 has 0 errors
+ee.vrelu.s8 has 0 errors
+ee.vrelu.s16 has 0 errors
+ee.vmax.s8 has 0 errors
+ee.vmax.s16 has 0 errors
+ee.vmax.s32 has 0 errors
+ee.vmax.s8.ld.incp has 0 errors
+ee.vmax.s16.ld.incp has 0 errors
+ee.vmax.s32.ld.incp has 0 errors
+ee.vmax.s8.st.incp has 0 errors
+ee.vmax.s16.ld.incp has 0 errors
+ee.vmax.s32.ld.incp has 0 errors
+ee.vmin.s8 has 0 errors
+ee.vmin.s16 has 0 errors
+ee.vmin.s32 has 0 errors
+ee.vmin.s8.ld.incp has 0 errors
+ee.vmin.s16.ld.incp has 0 errors
+ee.vmin.s32.ld.incp has 0 errors
+ee.vmin.s8.st.incp has 0 errors
+ee.vmin.s16.ld.incp has 0 errors
+ee.vmin.s32.ld.incp has 0 errors
+ee.vcmp.eq.s8 has 0 errors
+ee.vcmp.eq.s16 has 0 errors
+ee.vcmp.eq.s32 has 0 errors
+ee.vcmp.lt.s8 has 0 errors
+ee.vcmp.lt.s16 has 0 errors
+ee.vcmp.lt.s32 has 0 errors
+ee.vcmp.gt.s8 has 0 errors
+ee.vcmp.gt.s16 has 0 errors
+ee.vcmp.gt.s32 has 0 errors
+ee.orq has 0 errors
+ee.xorq has 0 errors
+ee.andq has 0 errors
+ee.notq has 0 errors
+ee.src.q has 0 errors
+ee.src.q.qup has 0 errors
+ee.src.q.ld.ip has 0 errors
+ee.src.q.ld.xp has 0 errors
+ee.slci.2q has 0 errors
+ee.srci.2q has 0 errors
+ee.slcxxp.2q has 0 errors
+ee.srcxxp.2q has 0 errors
+ee.srcq.128.st.incp has 0 errors
+ee.vsr.32 has 0 errors
+ee.vsl.32 has 0 errors
+ee.fft.r2bf.s16 has 0 errors
+ee.fft.cmul.s16.ld.xp has 0 errors
+ee.fft.ams.s16.ld.incp has 0 errors
+ee.fft.ams.s16.ld.incp.uaup has 0 errors
+ee.fft.ams.s16.ld.r32.decp has 0 errors
+ee.fft.r2bf.s16.st.incp has 0 errors
+ee.fft.cmul.s16.st.xp has 0 errors
+ee.fft.ams.s16.st.incp has 0 errors
+ee.bitrev has 0 errors
+ee.fft.vst.r32.decp has 0 errors
+temp=123
+temp new = 00000000
+q0 =  0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+q1 =  0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+temp ld.qr = 00000000
+test_ld_accx_ip has 0 errors
+test_srs_accx has 0 errors
+QACC_L = 10111213141516171819
+QACC_H = 1a1b1c1d1e1f24252627
+++++++++++++++++++++++++++++++++++++++++

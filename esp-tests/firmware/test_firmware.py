@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from harness.local_server import LocalHttpServer
+
+TESTS_DIR = Path(__file__).resolve().parent / "tests"
+
 
 def test_boot_smoke(chip, run_firmware):
     dut = run_firmware("boot_smoke")
@@ -57,3 +61,56 @@ def test_sdmmc_smoke(chip, run_firmware, tmp_path: Path):
     )
     dut.expect_unity_test_output(timeout=90)
     assert len(dut.testsuite.testcases) == 1
+
+
+@pytest.mark.parametrize("flash_size_mb", [2, 4], ids=["2MB", "4MB"])
+def test_partition_ops(chip, run_firmware, flash_size_mb: int):
+    dut = run_firmware("partition_ops", flash_size=f"{flash_size_mb}MB")
+    dut.expect_exact(f"PARTITION_OPS_FLASH_SIZE_MB={flash_size_mb}", timeout=60)
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 2
+
+
+def test_crypto_kat(chip, run_firmware):
+    dut = run_firmware("crypto_kat")
+    dut.expect_unity_test_output(timeout=90)
+    assert len(dut.testsuite.testcases) == 3
+
+
+@pytest.mark.requires("QEMU_OPENETH == 1")
+@pytest.mark.no_icount
+def test_openeth_http_https(chip, run_firmware):
+    with LocalHttpServer(use_tls=False) as http_srv, LocalHttpServer(use_tls=True) as https_srv:
+        assert https_srv.cert_pem is not None
+        dut = run_firmware(
+            "openeth_http",
+            extra_args=("-nic", "user,model=open_eth"),
+        )
+        dut.expect_exact("OPENETH_READY", timeout=60)
+
+        def _send_line(line: str) -> None:
+            dut.write(line)
+            dut.expect_exact("ACK", timeout=10)
+
+        _send_line(f"HTTP {http_srv.port}")
+        _send_line(f"HTTPS {https_srv.port}")
+        _send_line("CERT_BEGIN")
+        for line in https_srv.cert_pem.decode("ascii").splitlines():
+            _send_line(line)
+        _send_line("CERT_END")
+        dut.write("GO")
+
+        dut.expect_unity_test_output(timeout=90)
+        assert len(dut.testsuite.testcases) == 2
+
+
+@pytest.mark.requires('SOC_SIMD_INSTRUCTION_SUPPORTED == 1 and QEMU_ARCH == "xtensa"')
+def test_esp32s3_tie(chip, run_firmware):
+    dut = run_firmware("esp32s3_tie")
+    dut.expect_exact("++++++++++++++++++++++++++++++++++++++++", timeout=60)
+    dut.expect_exact("++++++++++++++++++++++++++++++++++++++++", timeout=90)
+    dut.verify_and_shutdown()
+
+    expected = (TESTS_DIR / "esp32s3_tie_expected.txt").read_text(encoding="utf-8")
+    actual = Path(dut.qemu._logfile).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    assert expected in actual

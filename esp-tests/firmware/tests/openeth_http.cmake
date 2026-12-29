@@ -1,0 +1,3 @@
+if(IDF_TARGET STREQUAL "esp32h2" OR IDF_TARGET STREQUAL "esp32h4")
+    set(TEST_SKIP TRUE)
+endif()
