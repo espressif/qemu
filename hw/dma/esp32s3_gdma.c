@@ -67,11 +67,10 @@ static DmaRegister esp32s3_generic_reg(uint32_t reg)
 }
 
 
-static uint64_t esp32s3_gdma_read(void *opaque, hwaddr addr, unsigned int size)
+static uint32_t esp32s3_gdma_read32(ESP32S3GdmaState *s, hwaddr addr)
 {
-    ESP32S3GdmaState *s = ESP32S3_GDMA(opaque);
     ESPGdmaState *parent = &s->parent;
-    uint64_t r = 0;
+    uint32_t r = 0;
 
     /* Check which channel and which direction is being written to */
     const uint32_t chan_with_dir = addr / DMA_DIR_REGS_SIZE;
@@ -91,21 +90,36 @@ static uint64_t esp32s3_gdma_read(void *opaque, hwaddr addr, unsigned int size)
     }
 
 #if ESP32S3_GDMA_DEBUG
-    info_report("[S3][GDMA] Reading from %08lx (%08lx)", addr, r);
+    info_report("[S3][GDMA] Reading from %08lx (%08x)", addr, r);
 #endif
 
     return r;
 }
 
 
-static void esp32s3_gdma_write(void *opaque, hwaddr addr,
-                               uint64_t value, unsigned int size)
+static uint64_t esp32s3_gdma_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESP32S3GdmaState *s = ESP32S3_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    const uint32_t val = esp32s3_gdma_read32(s, aligned);
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = (size >= 4)
+            ? UINT32_MAX : ((1U << (size * 8U)) - 1U);
+        return (val >> shift) & mask;
+    }
+    return val;
+}
+
+
+static void esp32s3_gdma_write32(ESP32S3GdmaState *s, hwaddr addr,
+                                 uint32_t value)
+{
     ESPGdmaState *parent = &s->parent;
 
 #if ESP32S3_GDMA_DEBUG
-    info_report("[S3][GDMA] Writing to %08lx (%08lx)", addr, value);
+    info_report("[S3][GDMA] Writing to %08lx (%08x)", addr, value);
 #endif
 
     /* Check which channel and which direction is being written to */
@@ -122,15 +136,37 @@ static void esp32s3_gdma_write(void *opaque, hwaddr addr,
     } else {
         /* Unknown or dummy register */
 #if ESP32S3_GDMA_WARNING
-        warn_report("[GDMA] Unsupported write to %08lx (%08lx)", addr, value);
+        warn_report("[GDMA] Unsupported write to %08lx (%08x)", addr, value);
 #endif
     }
+}
+
+static void esp32s3_gdma_write(void *opaque, hwaddr addr,
+                               uint64_t value, unsigned int size)
+{
+    ESP32S3GdmaState *s = ESP32S3_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    uint32_t val = (uint32_t)value;
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = ((1U << (size * 8U)) - 1U) << shift;
+        const uint32_t cur = esp32s3_gdma_read32(s, aligned);
+        val = (cur & ~mask) | ((val << shift) & mask);
+    }
+    esp32s3_gdma_write32(s, aligned, val);
 }
 
 static const MemoryRegionOps esp_gdma_ops = {
     .read =  esp32s3_gdma_read,
     .write = esp32s3_gdma_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 1,
+    .valid.max_access_size = 4,
+    .valid.unaligned = true,
+    .impl.min_access_size = 1,
+    .impl.max_access_size = 4,
+    .impl.unaligned = true,
 };
 
 

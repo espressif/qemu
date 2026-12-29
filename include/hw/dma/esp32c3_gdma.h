@@ -40,6 +40,9 @@ typedef struct ESP32C3GdmaState {
 
 typedef struct ESP32C3GdmaClass {
     ESPGdmaClass parent_class;
+    /* ESP32-C6 and ESP32-H2 split IN (0x00..0x2C) and OUT (0x30..0x5C)
+     * interrupt registers and place MISC_CONF at 0x64. */
+    bool separate_int_regs;
 } ESP32C3GdmaClass;
 
 
@@ -68,6 +71,8 @@ REG32(DMA_PERI_SEL,      0x030)
 /* Offset where the interrupt registers start and end respectively */
 #define DMA_INT_CHAN_REGS_START     (0x00)
 #define DMA_INT_CHAN_REGS_END       (0x2c)
+#define DMA_OUT_INT_CHAN_REGS_START (0x30)
+#define DMA_OUT_INT_CHAN_REGS_END   (0x5c)
 
 REG32(DMA_INT_RAW, 0x000)
     FIELD(DMA_INT_RAW, OUTFIFO_UDF,   12, 1)
@@ -92,3 +97,4 @@ REG32(DMA_INT_CLR, 0x00C)
 REG32(DMA_OUT_PERI_SEL_CH2, 0x280)
 
 REG32(DMA_MISC_CONF, 0x044)
+REG32(DMA_C6_MISC_CONF, 0x064)

@@ -27,6 +27,8 @@ typedef struct {
  * interrupt register bitmap.
  */
 
+#define ESP32C3_IN_INT_COUNT 5
+
 const ESP32C3IntMapping int_mapping[] = {
     { .specific = R_DMA_INT_RAW_IN_DSCR_EMPTY_MASK, .generic = R_GDMA_INTERRUPT_IN_DSCR_EMPTY_MASK },
     { .specific = R_DMA_INT_RAW_IN_DSCR_ERR_MASK,   .generic = R_GDMA_INTERRUPT_IN_DSCR_ERR_MASK   },
@@ -51,7 +53,7 @@ static void esp32c3_to_int_bitmask(uint32_t value, uint32_t *in_value, uint32_t 
     int i = 0;
 
     /* IN bitmasks are first in the mapping */
-    for (i = 0; i < DIM(int_mapping) / 2; i++) {
+    for (i = 0; i < ESP32C3_IN_INT_COUNT; i++) {
         if (value & int_mapping[i].specific) {
             *in_value |= int_mapping[i].generic;
         }
@@ -75,7 +77,7 @@ static uint32_t esp32c3_from_int_bitmask(uint32_t in_value, uint32_t out_value)
     int i = 0;
     uint32_t r = 0;
 
-    for (i = 0; i < DIM(int_mapping) / 2; i++) {
+    for (i = 0; i < ESP32C3_IN_INT_COUNT; i++) {
         if (in_value & int_mapping[i].generic) {
             r |= int_mapping[i].specific;
         }
@@ -144,10 +146,13 @@ static DmaRegister esp32c3_generic_reg(uint32_t reg)
 
 static uint32_t esp32c3_read_int_register(ESP32C3GdmaState *s, hwaddr addr)
 {
-    /* Check which channel and which direction is being written to */
-    const uint32_t chan = addr / DMA_DIR_REGS_SIZE;
-    const uint32_t reg  = addr % DMA_DIR_REGS_SIZE;
-    const uint32_t generic_reg = esp32c3_generic_int_reg(reg);
+    const uint32_t chan = addr / DMA_INT_CHAN_REGS_SIZE;
+    const uint32_t reg  = addr % DMA_INT_CHAN_REGS_SIZE;
+    const DmaRegister generic_reg = esp32c3_generic_int_reg(reg);
+
+    if (ESP32C3_GDMA_GET_CLASS(s)->separate_int_regs) {
+        return esp_gdma_read_chan_register(&s->parent, ESP_GDMA_IN_IDX, chan, generic_reg);
+    }
 
     uint32_t in_value  = esp_gdma_read_chan_register(&s->parent, ESP_GDMA_IN_IDX, chan, generic_reg);
     uint32_t out_value = esp_gdma_read_chan_register(&s->parent, ESP_GDMA_OUT_IDX, chan, generic_reg);
@@ -167,12 +172,30 @@ static uint32_t esp32c3_read_chan_register(ESP32C3GdmaState *s, hwaddr addr)
 }
 
 
-static uint64_t esp32c3_gdma_read(void *opaque, hwaddr addr, unsigned int size)
+static uint32_t esp32c3_gdma_read32(ESP32C3GdmaState *s, hwaddr addr)
 {
-    ESP32C3GdmaState *s = ESP32C3_GDMA(opaque);
     ESPGdmaState *parent = &s->parent;
-    uint64_t r = 0;
+    const bool sep_int = ESP32C3_GDMA_GET_CLASS(s)->separate_int_regs;
+    uint32_t r = 0;
 
+    if (sep_int) {
+        if (addr <= DMA_INT_CHAN_REGS_END) {
+            return esp32c3_read_int_register(s, addr - DMA_INT_CHAN_REGS_START);
+        }
+        if (addr >= DMA_OUT_INT_CHAN_REGS_START && addr <= DMA_OUT_INT_CHAN_REGS_END) {
+            const hwaddr off = addr - DMA_OUT_INT_CHAN_REGS_START;
+            return esp_gdma_read_chan_register(parent, ESP_GDMA_OUT_IDX,
+                                               off / DMA_INT_CHAN_REGS_SIZE,
+                                               esp32c3_generic_int_reg(off % DMA_INT_CHAN_REGS_SIZE));
+        }
+        if (addr == A_DMA_C6_MISC_CONF) {
+            return esp_gdma_read_register(parent, GDMA_MISC_REG);
+        }
+        if (addr >= DMA_CHAN_REGS_START && addr <= DMA_CHAN_REGS_END) {
+            return esp32c3_read_chan_register(s, addr - DMA_CHAN_REGS_START);
+        }
+        return 0;
+    }
 
     /* The registers on the ESP32-C3 start with the interrupt registers, then come the misc registers, and
      * finally the channels configurtaion registers */
@@ -195,25 +218,47 @@ static uint64_t esp32c3_gdma_read(void *opaque, hwaddr addr, unsigned int size)
     }
 
 #if ESP32C3_GDMA_DEBUG
-    info_report("[C3][GDMA] Reading from %08lx (%08lx)", addr, r);
+    info_report("[C3][GDMA] Reading from %08lx (%08x)", addr, r);
 #endif
 
     return r;
 }
 
 
+static uint64_t esp32c3_gdma_read(void *opaque, hwaddr addr, unsigned int size)
+{
+    ESP32C3GdmaState *s = ESP32C3_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    const uint32_t val = esp32c3_gdma_read32(s, aligned);
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = (size >= 4)
+            ? UINT32_MAX : ((1U << (size * 8U)) - 1U);
+        return (val >> shift) & mask;
+    }
+    return val;
+}
+
+
 static void esp32c3_write_int_register(ESP32C3GdmaState *s, hwaddr addr, uint32_t value)
 {
-    /* Check which channel and which direction is being written to */
-    const uint32_t chan = addr / DMA_DIR_REGS_SIZE;
-    const uint32_t reg  = addr % DMA_DIR_REGS_SIZE;
+    const uint32_t chan = addr / DMA_INT_CHAN_REGS_SIZE;
+    const uint32_t reg  = addr % DMA_INT_CHAN_REGS_SIZE;
+    const DmaRegister generic_reg = esp32c3_generic_int_reg(reg);
+
+    if (ESP32C3_GDMA_GET_CLASS(s)->separate_int_regs) {
+        esp_gdma_write_chan_register(&s->parent, ESP_GDMA_IN_IDX, chan, generic_reg, value);
+        return;
+    }
+
     uint32_t in_value = 0;
     uint32_t out_value = 0;
 
     /* For each direction, convert the C3 interrupt bitmask into a generic bitmask */
     esp32c3_to_int_bitmask(value, &in_value, &out_value);
-    esp_gdma_write_chan_register(&s->parent, ESP_GDMA_IN_IDX, chan, esp32c3_generic_int_reg(reg), in_value);
-    esp_gdma_write_chan_register(&s->parent, ESP_GDMA_OUT_IDX, chan, esp32c3_generic_int_reg(reg), out_value);
+    esp_gdma_write_chan_register(&s->parent, ESP_GDMA_IN_IDX, chan, generic_reg, in_value);
+    esp_gdma_write_chan_register(&s->parent, ESP_GDMA_OUT_IDX, chan, generic_reg, out_value);
 }
 
 
@@ -229,21 +274,38 @@ static void esp32c3_write_chan_register(ESP32C3GdmaState *s, hwaddr addr, uint32
 }
 
 
-static void esp32c3_gdma_write(void *opaque, hwaddr addr,
-                               uint64_t value, unsigned int size)
+static void esp32c3_gdma_write32(ESP32C3GdmaState *s, hwaddr addr,
+                                 uint32_t value)
 {
-    ESP32C3GdmaState *s = ESP32C3_GDMA(opaque);
     ESPGdmaState *parent = &s->parent;
+    const bool sep_int = ESP32C3_GDMA_GET_CLASS(s)->separate_int_regs;
 
 #if ESP32C3_GDMA_DEBUG
-    info_report("[C3][GDMA] Writing to %08lx (%08lx)", addr, value);
+    info_report("[C3][GDMA] Writing to %08lx (%08x)", addr, value);
 #endif
+
+    if (sep_int) {
+        if (addr <= DMA_INT_CHAN_REGS_END) {
+            esp32c3_write_int_register(s, addr - DMA_INT_CHAN_REGS_START, value);
+        } else if (addr >= DMA_OUT_INT_CHAN_REGS_START && addr <= DMA_OUT_INT_CHAN_REGS_END) {
+            const hwaddr off = addr - DMA_OUT_INT_CHAN_REGS_START;
+            esp_gdma_write_chan_register(parent, ESP_GDMA_OUT_IDX,
+                                         off / DMA_INT_CHAN_REGS_SIZE,
+                                         esp32c3_generic_int_reg(off % DMA_INT_CHAN_REGS_SIZE),
+                                         value);
+        } else if (addr == A_DMA_C6_MISC_CONF) {
+            esp_gdma_write_register(parent, GDMA_MISC_REG, value);
+        } else if (addr >= DMA_CHAN_REGS_START && addr <= DMA_CHAN_REGS_END) {
+            esp32c3_write_chan_register(s, addr - DMA_CHAN_REGS_START, value);
+        }
+        return;
+    }
 
     /* The registers on the ESP32-C3 start with the interrupt registers, then come the misc registers, and
      * finally the channels configurtaion registers */
     switch (addr) {
         case DMA_INT_CHAN_REGS_START ... DMA_INT_CHAN_REGS_END:
-            esp32c3_write_int_register(s, addr - DMA_INT_CHAN_REGS_START, (uint32_t) value);
+            esp32c3_write_int_register(s, addr - DMA_INT_CHAN_REGS_START, value);
             break;
 
         case A_DMA_MISC_CONF:
@@ -251,16 +313,33 @@ static void esp32c3_gdma_write(void *opaque, hwaddr addr,
             break;
 
         case DMA_CHAN_REGS_START ... DMA_CHAN_REGS_END:
-            esp32c3_write_chan_register(s, addr - DMA_CHAN_REGS_START, (uint32_t) value);
+            esp32c3_write_chan_register(s, addr - DMA_CHAN_REGS_START, value);
             break;
 
         default:
         /* Unknown or dummy register */
 #if ESP32C3_GDMA_WARNING
-        warn_report("[C3][GDMA] Unsupported write to %08lx (%08lx)", addr, value);
+        warn_report("[C3][GDMA] Unsupported write to %08lx (%08x)", addr, value);
 #endif
             break;
     }
+}
+
+
+static void esp32c3_gdma_write(void *opaque, hwaddr addr,
+                               uint64_t value, unsigned int size)
+{
+    ESP32C3GdmaState *s = ESP32C3_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    uint32_t val = (uint32_t)value;
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = ((1U << (size * 8U)) - 1U) << shift;
+        const uint32_t cur = esp32c3_gdma_read32(s, aligned);
+        val = (cur & ~mask) | ((val << shift) & mask);
+    }
+    esp32c3_gdma_write32(s, aligned, val);
 }
 
 
@@ -268,6 +347,12 @@ static const MemoryRegionOps esp_gdma_ops = {
     .read =  esp32c3_gdma_read,
     .write = esp32c3_gdma_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 1,
+    .valid.max_access_size = 4,
+    .valid.unaligned = true,
+    .impl.min_access_size = 1,
+    .impl.max_access_size = 4,
+    .impl.unaligned = true,
 };
 
 

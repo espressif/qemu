@@ -117,9 +117,8 @@ static DmaRegister esp_ahb_gdma_chan_reg(const ESPAhbGdmaLayout *l, hwaddr reg)
     return word < l->chan_reg_count ? l->chan_regs[word] : GDMA_UNKNOWN;
 }
 
-static uint64_t esp_ahb_gdma_read(void *opaque, hwaddr addr, unsigned int size)
+static uint32_t esp_ahb_gdma_read32(ESPAhbGdmaState *s, hwaddr addr)
 {
-    ESPAhbGdmaState *s = ESP_AHB_GDMA(opaque);
     const ESPAhbGdmaLayout *l = ESP_AHB_GDMA_GET_CLASS(s)->layout;
     const uint32_t chans = ESP_GDMA_GET_CLASS(s)->m_channel_count;
     const hwaddr chan_end = l->chan_start + chans * l->chan_size;
@@ -157,9 +156,24 @@ static uint64_t esp_ahb_gdma_read(void *opaque, hwaddr addr, unsigned int size)
     return link_addr ? *link_addr : 0;
 }
 
-static void esp_ahb_gdma_write(void *opaque, hwaddr addr, uint64_t value, unsigned int size)
+static uint64_t esp_ahb_gdma_read(void *opaque, hwaddr addr, unsigned int size)
 {
     ESPAhbGdmaState *s = ESP_AHB_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    const uint32_t val = esp_ahb_gdma_read32(s, aligned);
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = (size >= 4)
+            ? UINT32_MAX : ((1U << (size * 8U)) - 1U);
+        return (val >> shift) & mask;
+    }
+    return val;
+}
+
+static void esp_ahb_gdma_write32(ESPAhbGdmaState *s, hwaddr addr,
+                                 uint32_t value)
+{
     const ESPAhbGdmaLayout *l = ESP_AHB_GDMA_GET_CLASS(s)->layout;
     const uint32_t chans = ESP_GDMA_GET_CLASS(s)->m_channel_count;
     const hwaddr chan_end = l->chan_start + chans * l->chan_size;
@@ -199,11 +213,45 @@ static void esp_ahb_gdma_write(void *opaque, hwaddr addr, uint64_t value, unsign
     }
 }
 
+static void esp_ahb_gdma_write(void *opaque, hwaddr addr, uint64_t value,
+                               unsigned int size)
+{
+    ESPAhbGdmaState *s = ESP_AHB_GDMA(opaque);
+    const hwaddr aligned = addr & ~3ULL;
+    uint32_t val = (uint32_t)value;
+
+    if (size < 4 || (addr & 3U)) {
+        const unsigned shift = (addr & 3U) * 8U;
+        const uint32_t mask = ((1U << (size * 8U)) - 1U) << shift;
+        const uint32_t cur = esp_ahb_gdma_read32(s, aligned);
+        val = (cur & ~mask) | ((val << shift) & mask);
+    }
+    esp_ahb_gdma_write32(s, aligned, val);
+}
+
 static const MemoryRegionOps esp_ahb_gdma_ops = {
     .read = esp_ahb_gdma_read,
     .write = esp_ahb_gdma_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 1,
+    .valid.max_access_size = 4,
+    .valid.unaligned = true,
+    .impl.min_access_size = 1,
+    .impl.max_access_size = 4,
+    .impl.unaligned = true,
 };
+
+/* SOC_GDMA_TRIG_PERIPH_SPI2 is 1 on AHB GDMA v2 chips (C5, C61). */
+static uint32_t esp_ahb_gdma_periph_sel(GdmaPeripheral per)
+{
+    return per == GDMA_SPI2 ? 1 : per;
+}
+
+static uint32_t esp_ahb_gdma_get_link_addr(ESPGdmaState *s, uint32_t dir,
+                                           uint32_t chan)
+{
+    return ESP_AHB_GDMA(s)->link_addr[dir][chan];
+}
 
 static void esp_ahb_gdma_init(Object *obj)
 {
@@ -231,6 +279,8 @@ static void esp_ahb_gdma_class_init(ObjectClass *klass, void *data)
     ESPAhbGdmaClass *ahb = ESP_AHB_GDMA_CLASS(klass);
 
     gdma->ram_addr = AHB_GDMA_RAM_ADDR;
+    gdma->periph_sel = esp_ahb_gdma_periph_sel;
+    gdma->get_link_addr = esp_ahb_gdma_get_link_addr;
     ahb->layout = &esp_ahb_gdma_default_layout;
     resettable_class_set_parent_phases(RESETTABLE_CLASS(klass), NULL,
                                        esp_ahb_gdma_reset_hold, NULL,
