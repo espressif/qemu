@@ -64,6 +64,7 @@ static void esp32s3_uart_write(void *opaque, hwaddr addr,
 
         case A_ESP32S3_UART_MEM_CONF:
             s->parent.rx_tout_thres = FIELD_EX32(value, ESP32S3_UART_MEM_CONF, RX_TOUT_THRHD);
+            esp32_uart_set_rx_timeout(&s->parent);
             break;
 
         case A_ESP32S3_UART_CONF1:
@@ -102,9 +103,26 @@ static void esp32s3_uart_init(Object *obj)
 }
 
 
+static void esp32s3_uart_reset_hold(Object *obj, ResetType type)
+{
+    ESP32S3UARTClass *class = ESP32S3_UART_GET_CLASS(obj);
+    ESP32S3UARTState *s = ESP32S3_UART(obj);
+
+    if (class->parent_phases.hold) {
+        class->parent_phases.hold(obj, type);
+    }
+
+    s->conf1 = FIELD_DP32(0, ESP32S3_UART_CONF1, RXFIFO_FULL_THRHD,
+                          UART_RXFIFO_FULL_THRHD_DEFAULT);
+    s->conf1 = FIELD_DP32(s->conf1, ESP32S3_UART_CONF1, TXFIFO_EMPTY_THRHD,
+                          UART_TXFIFO_EMPTY_THRHD_DEFAULT);
+    s->parent.rx_tout_thres = 10;
+}
+
 static void esp32s3_uart_class_init(ObjectClass *klass, void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
+    ResettableClass *rc = RESETTABLE_CLASS(klass);
     ESP32S3UARTClass* esp32s3 = ESP32S3_UART_CLASS(klass);
     ESP32UARTClass* esp32 = ESP32_UART_CLASS(klass);
 
@@ -113,6 +131,8 @@ static void esp32s3_uart_class_init(ObjectClass *klass, void *data)
      * After doing this, it will be necessary for our function, esp32s3_uart_realize,
      * to manually call the parent's one. */
     device_class_set_parent_realize(dc, esp32s3_uart_realize, &esp32s3->parent_realize);
+    resettable_class_set_parent_phases(rc, NULL, esp32s3_uart_reset_hold, NULL,
+                                       &esp32s3->parent_phases);
 
     /* Override the UART operations functions */
     esp32s3->parent_uart_write = esp32->uart_write;

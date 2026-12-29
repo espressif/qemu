@@ -28,6 +28,7 @@ typedef struct ESP32S3UARTClass {
      * by device_class_set_parent_* functions. They can then be called in the
      * respective class methods: realize. */
     DeviceRealize parent_realize;
+    ResettablePhases parent_phases;
 
     /* Virtual attributes/methods overriden */
     void (*parent_uart_write)(void *opaque, hwaddr addr, uint64_t value, unsigned int size);

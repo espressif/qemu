@@ -9,7 +9,7 @@
  */
 #pragma once
 
-#include "esp32c3_uart.h"
+#include "esp32c6_uart.h"
 
 #define TYPE_ESP32C61_UART "esp32c61_soc.uart"
 #define ESP32C61_UART(obj)           OBJECT_CHECK(ESP32C61UARTState, (obj), TYPE_ESP32C61_UART)
@@ -17,9 +17,9 @@
 #define ESP32C61_UART_CLASS(klass)   OBJECT_CLASS_CHECK(ESP32C61UARTClass, klass, TYPE_ESP32C61_UART)
 
 typedef struct ESP32C61UARTState {
-    ESP32C3UARTState parent;
+    ESP32C6UARTState parent;
 } ESP32C61UARTState;
 
 typedef struct ESP32C61UARTClass {
-    ESP32C3UARTClass parent_class;
+    ESP32C6UARTClass parent_class;
 } ESP32C61UARTClass;

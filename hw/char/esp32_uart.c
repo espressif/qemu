@@ -79,11 +79,31 @@ void esp32_uart_set_rx_timeout(ESP32UARTState *s)
 }
 
 
+static uint32_t esp32_uart_rx_fifo_capacity(ESP32UARTState *s)
+{
+    return UART_FIFO_LENGTH + ESP32_UART_GET_CLASS(s)->rx_afifo_len;
+}
+
+static void esp32_uart_rx_afifo_refill(ESP32UARTState *s)
+{
+    uint32_t afifo_len = ESP32_UART_GET_CLASS(s)->rx_afifo_len;
+
+    while (s->rx_afifo_cnt < afifo_len && s->rx_cnt > s->rx_afifo_cnt) {
+        s->rx_afifo[s->rx_afifo_wr] = s->rx_mem[s->rx_rd];
+        s->rx_afifo_wr = (s->rx_afifo_wr + 1) % afifo_len;
+        s->rx_afifo_cnt++;
+        s->rx_rd = (s->rx_rd + 1) % UART_FIFO_LENGTH;
+    }
+}
+
 static void esp32_uart_rx_fifo_reset(ESP32UARTState *s)
 {
     s->rx_cnt = 0;
     s->rx_rd = 0;
     s->rx_wr = 0;
+    s->rx_afifo_rd = 0;
+    s->rx_afifo_wr = 0;
+    s->rx_afifo_cnt = 0;
 }
 
 
@@ -94,7 +114,18 @@ static uint64_t uart_read(void *opaque, hwaddr addr, unsigned int size)
 
     switch (addr) {
     case A_UART_FIFO:
-        if (s->rx_cnt == 0 && s->rx_rd == s->rx_wr) {
+        if (s->rx_afifo_cnt > 0) {
+            uint32_t afifo_len = ESP32_UART_GET_CLASS(s)->rx_afifo_len;
+            r = s->rx_afifo[s->rx_afifo_rd];
+            s->rx_afifo_rd = (s->rx_afifo_rd + 1) % afifo_len;
+            s->rx_afifo_cnt--;
+            if (s->rx_cnt > 0) {
+                s->rx_cnt--;
+            }
+            esp32_uart_rx_afifo_refill(s);
+            esp32_uart_update_irq(s);
+            qemu_chr_fe_accept_input(&s->chr);
+        } else if (s->rx_cnt == 0 && s->rx_rd == s->rx_wr) {
             r = 0xEE;
             error_report("esp_uart: read UART FIFO while it is empty");
         } else {
@@ -271,6 +302,7 @@ static gboolean uart_transmit(void *do_not_use, GIOCondition cond, void *opaque)
 static void uart_receive(void *opaque, const uint8_t *buf, int size)
 {
     ESP32UARTState *s = ESP32_UART(opaque);
+    uint32_t max_cnt = esp32_uart_rx_fifo_capacity(s);
 
     if (size == 0) {
         return;
@@ -279,19 +311,19 @@ static void uart_receive(void *opaque, const uint8_t *buf, int size)
     /* If we can receive anything: cancel any pending RX timeout timer,
      * and clear the receive timeout flag.
      */
-    if (s->rx_cnt < UART_FIFO_LENGTH) {
+    if (s->rx_cnt < max_cnt) {
         timer_del(&s->rx_timeout_timer);
         s->rxfifo_tout = false;
     }
 
     /* Move the data into the FIFO. With rx-overflow, a byte that arrives while
-     * the FIFO is full overwrites the oldest position, the count stays at the
-     * FIFO length, and RXFIFO_OVF is raised, as measured on ESP32, ESP32-S3 and
-     * ESP32-C3. The read and write pointers then stay out of step until a FIFO
-     * reset, so later reads can return old bytes.
+     * the FIFO is full overwrites the oldest SRAM position, the count stays at
+     * max_cnt, and RXFIFO_OVF is raised. On C6-layout chips, the 4-byte APB RX
+     * AFIFO prefetches the oldest bytes out of SRAM, so max_cnt is 132 and the
+     * first 4 bytes are held without being overwritten.
      */
     for (int i = 0; i < size; i++) {
-        if (s->rx_cnt < UART_FIFO_LENGTH) {
+        if (s->rx_cnt < max_cnt) {
             s->rx_cnt++;
         } else if (s->rx_overflow) {
             s->rxfifo_ovf = true;
@@ -300,17 +332,18 @@ static void uart_receive(void *opaque, const uint8_t *buf, int size)
         }
         s->rx_mem[s->rx_wr] = buf[i];
         s->rx_wr = (s->rx_wr + 1) % UART_FIFO_LENGTH;
+        esp32_uart_rx_afifo_refill(s);
     }
 
     /* Receive throttling: some applications (in particular the ESP32 ROM bootloader)
      * may work incorrectly if the data comes in much faster than what UART baud rate
-     * would allow. Without rx-overflow, delay every UART_FIFO_LENGTH bytes. With it,
+     * would allow. Without rx-overflow, delay every max_cnt bytes. With it,
      * take nothing more until these bytes would have finished arriving.
      */
-    if (s->rx_overflow || s->rx_cnt == UART_FIFO_LENGTH) {
+    if (s->rx_overflow || s->rx_cnt == max_cnt) {
         s->throttle_rx = true;
         const int bits_per_symbol = 10;
-        int symbols = s->rx_overflow ? size : UART_FIFO_LENGTH;
+        int symbols = s->rx_overflow ? size : max_cnt;
         int64_t throttle_time_ns = (int64_t) symbols * bits_per_symbol * NANOSECONDS_PER_SECOND / s->baud_rate;
         timer_mod_ns(&s->throttle_timer,
                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
@@ -324,11 +357,12 @@ static void uart_receive(void *opaque, const uint8_t *buf, int size)
 static int uart_can_receive(void *opaque)
 {
     ESP32UARTState *s = ESP32_UART(opaque);
+    uint32_t max_cnt = esp32_uart_rx_fifo_capacity(s);
     if (s->throttle_rx) {
         return 0;
     }
     /* With rx-overflow, a FIFO's worth of line time, whether or not there is room for it. */
-    return s->rx_overflow ? UART_FIFO_LENGTH : UART_FIFO_LENGTH - s->rx_cnt;
+    return s->rx_overflow ? max_cnt : max_cnt - s->rx_cnt;
 }
 
 static void uart_event(void *opaque, QEMUChrEvent event)
@@ -358,12 +392,18 @@ static void esp32_uart_reset_hold(Object *obj, ResetType type)
     memset(s->reg, 0, sizeof(s->reg));
     s->reg[R_UART_RXD_CNT] = 0;
     s->reg[R_UART_INT_ST] = 0;
-    s->reg[R_UART_INT_RAW] = 0;
+    s->reg[R_UART_INT_RAW] = FIELD_DP32(0, UART_INT_RAW, TXFIFO_EMPTY, 1);
     s->rxfifo_ovf = false;
+    s->rxfifo_tout = false;
     s->reg[R_UART_INT_ENA] = 0;
     s->reg[R_UART_AUTOBAUD] = 0;
     /* Default baud rate divider after reset */
     s->reg[R_UART_CLKDIV] = FIELD_DP32(0, UART_CLKDIV, CLKDIV, 0x2B6);
+    s->reg[R_UART_CONF1] = FIELD_DP32(0, UART_CONF1, RXFIFO_FULL_THRD,
+                                      UART_RXFIFO_FULL_THRHD_DEFAULT);
+    s->reg[R_UART_CONF1] = FIELD_DP32(s->reg[R_UART_CONF1], UART_CONF1,
+                                      TXFIFO_EMPTY_THRD,
+                                      UART_TXFIFO_EMPTY_THRHD_DEFAULT);
     s->baud_rate = 115200;
     fifo8_reset(&s->tx_fifo);
     esp32_uart_rx_fifo_reset(s);
@@ -372,10 +412,11 @@ static void esp32_uart_reset_hold(Object *obj, ResetType type)
         s->tx_watch_handle = 0;
     }
     timer_del(&s->throttle_timer);
+    timer_del(&s->rx_timeout_timer);
     s->throttle_rx = false;
     s->rx_tout_ena = false;
-    s->tx_empty_threshold = 0;
-    s->rx_full_threshold = 0;
+    s->tx_empty_threshold = UART_TXFIFO_EMPTY_THRHD_DEFAULT;
+    s->rx_full_threshold = UART_RXFIFO_FULL_THRHD_DEFAULT;
     s->rx_tout_thres = 0;
     qemu_irq_lower(s->irq);
 }
@@ -428,6 +469,7 @@ static void esp32_uart_class_init(ObjectClass *klass, void *data)
     class->uart_write = uart_write;
     class->uart_read = uart_read;
     class->rxfifo_rst_mask = R_UART_CONF0_RXFIFO_RST_MASK;
+    class->rx_afifo_len = 0;
 
     rc->phases.hold = esp32_uart_reset_hold;
     dc->realize = esp32_uart_realize;

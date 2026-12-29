@@ -7,6 +7,9 @@
 #include "hw/registerfields.h"
 
 #define UART_FIFO_LENGTH 128
+#define UART_RX_AFIFO_MAX 4
+#define UART_RXFIFO_FULL_THRHD_DEFAULT 96
+#define UART_TXFIFO_EMPTY_THRHD_DEFAULT 96
 
 #define TYPE_ESP32_UART "esp_soc.uart"
 #define ESP32_UART_GET_CLASS(obj) OBJECT_GET_CLASS(ESP32UARTClass, obj, TYPE_ESP32_UART)
@@ -99,11 +102,17 @@ typedef struct ESPUARTState {
     bool rx_overflow;
     unsigned baud_rate;
 
-    /* The RX FIFO keeps separate pointers because they can go out of step */
+    /* The RX FIFO keeps separate pointers because they can go out of step.
+     * Chips with the C6 layout also have a 4-byte APB RX AFIFO in front of
+     * the 128-byte RX SRAM, holding prefetched bytes without SRAM overwrite. */
     uint8_t rx_mem[UART_FIFO_LENGTH];
     uint32_t rx_rd;
     uint32_t rx_wr;
     uint32_t rx_cnt;
+    uint8_t rx_afifo[UART_RX_AFIFO_MAX];
+    uint32_t rx_afifo_rd;
+    uint32_t rx_afifo_wr;
+    uint32_t rx_afifo_cnt;
     Fifo8 tx_fifo;
     guint tx_watch_handle;
 
@@ -127,6 +136,8 @@ typedef struct ESPUARTClass {
     uint64_t (*uart_read)(void *opaque, hwaddr addr, unsigned int size);
     /* Where this chip has RXFIFO_RST in CONF0 */
     uint32_t rxfifo_rst_mask;
+    /* Depth of the APB RX AFIFO prefetch buffer (0 on ESP32/S3/C3, 4 on C6+) */
+    uint32_t rx_afifo_len;
 } ESP32UARTClass;
 
 

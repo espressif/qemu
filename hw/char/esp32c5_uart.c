@@ -11,22 +11,10 @@
 #include "qemu/module.h"
 #include "hw/char/esp32c5_uart.h"
 
-static void esp32c5_uart_init(Object *obj)
-{
-}
-
-static void esp32c5_uart_class_init(ObjectClass *klass, void *data)
-{
-    ESP32C3_UART_CLASS(klass)->rxd_cnt_reg = ESP32C6_UART_RXD_CNT_REG;
-    ESP32_UART_CLASS(klass)->rxfifo_rst_mask = R_ESP32C6_UART_CONF0_SYNC_RXFIFO_RST_MASK;
-}
-
 static const TypeInfo esp32c5_uart_info = {
     .name = TYPE_ESP32C5_UART,
-    .parent = TYPE_ESP32C3_UART,
+    .parent = TYPE_ESP32C6_UART,
     .instance_size = sizeof(ESP32C5UARTState),
-    .instance_init = esp32c5_uart_init,
-    .class_init = esp32c5_uart_class_init,
     .class_size = sizeof(ESP32C5UARTClass),
 };
 

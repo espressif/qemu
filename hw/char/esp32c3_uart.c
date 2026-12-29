@@ -28,11 +28,6 @@ static uint64_t esp32c3_uart_read(void *opaque, hwaddr addr, unsigned int size)
     ESP32C3UARTState *s = ESP32C3_UART(opaque);
     uint32_t r = 0;
 
-    if (addr >= UART_REG_CNT * sizeof(uint32_t)) {
-        /* The ROM polls this register for the edge count while it detects the baud rate */
-        return addr == class->rxd_cnt_reg ? s->parent.reg[R_UART_RXD_CNT] : 0;
-    }
-
     switch (addr)
     {
     case A_ESP32C3_UART_CONF1:
@@ -55,10 +50,6 @@ static void esp32c3_uart_write(void *opaque, hwaddr addr,
     ESP32C3UARTState *s = ESP32C3_UART(opaque);
     uint32_t autobaud = 0;
 
-    if (addr >= UART_REG_CNT * sizeof(uint32_t)) {
-        return;
-    }
-
     /* UART_RXD_CNT_REG register is not at the same address on the ESP32 and ESP32-C3, so make the
      * the translation here. */
     switch (addr) {
@@ -66,14 +57,14 @@ static void esp32c3_uart_write(void *opaque, hwaddr addr,
         case A_ESP32C3_UART_CONF0:
             /* On the C3, AUTOBAUD is part of CONF0 register, but on the ESP32, it has its own
              * register, poke that register instead */
-            autobaud = class->rxd_cnt_reg ? FIELD_EX32(value, ESP32C6_UART_CONF0_SYNC, AUTOBAUD_EN)
-                                          : FIELD_EX32(value, ESP32C3_UART_CONF0, AUTOBAUD_EN);
+            autobaud = FIELD_EX32(value, ESP32C3_UART_CONF0, AUTOBAUD_EN);
             class->parent_uart_write(opaque, ESP32_UART_AUTOBAUD, autobaud, sizeof(uint32_t));
             class->parent_uart_write(opaque, addr, value, size);
             break;
 
         case A_ESP32C3_UART_MEM_CONF:
             s->parent.rx_tout_thres = FIELD_EX32(value, ESP32C3_UART_MEM_CONF, RX_TOUT_THRHD);
+            esp32_uart_set_rx_timeout(&s->parent);
             break;
 
         case A_ESP32C3_UART_CONF1:
@@ -105,22 +96,31 @@ static void esp32c3_uart_realize(DeviceState *dev, Error **errp)
 }
 
 
+static void esp32c3_uart_reset_hold(Object *obj, ResetType type)
+{
+    ESP32C3UARTClass *class = ESP32C3_UART_GET_CLASS(obj);
+    ESP32C3UARTState *s = ESP32C3_UART(obj);
+
+    if (class->parent_phases.hold) {
+        class->parent_phases.hold(obj, type);
+    }
+
+    s->conf1 = FIELD_DP32(0, ESP32C3_UART_CONF1, RXFIFO_FULL_THRHD,
+                          UART_RXFIFO_FULL_THRHD_DEFAULT);
+    s->conf1 = FIELD_DP32(s->conf1, ESP32C3_UART_CONF1, TXFIFO_EMPTY_THRHD,
+                          UART_TXFIFO_EMPTY_THRHD_DEFAULT);
+    s->parent.rx_tout_thres = 10;
+}
+
 static void esp32c3_uart_init(Object *obj)
 {
-    /* No need to call parent's class function, this is done automatically by the QOM, even before
-     * calling the current function. */
-    ESP32C3UARTClass *class = ESP32C3_UART_GET_CLASS(obj);
-    ESP32UARTState *s = ESP32_UART(obj);
-
-    if (class->rxd_cnt_reg) {
-        memory_region_set_size(&s->iomem, class->rxd_cnt_reg + sizeof(uint32_t));
-    }
 }
 
 
 static void esp32c3_uart_class_init(ObjectClass *klass, void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
+    ResettableClass *rc = RESETTABLE_CLASS(klass);
     ESP32C3UARTClass* esp32c3 = ESP32C3_UART_CLASS(klass);
     ESP32UARTClass* esp32 = ESP32_UART_CLASS(klass);
 
@@ -129,6 +129,8 @@ static void esp32c3_uart_class_init(ObjectClass *klass, void *data)
      * After doing this, it will be necessary for our function, esp32c3_uart_realize,
      * to manually call the parent's one. */
     device_class_set_parent_realize(dc, esp32c3_uart_realize, &esp32c3->parent_realize);
+    resettable_class_set_parent_phases(rc, NULL, esp32c3_uart_reset_hold, NULL,
+                                       &esp32c3->parent_phases);
 
     /* Override the UART operations functions */
     esp32c3->parent_uart_write = esp32->uart_write;
