@@ -36,6 +36,13 @@ def test_storage_crypto_smoke(chip, run_firmware):
     assert len(dut.testsuite.testcases) == 2
 
 
+@pytest.mark.requires("SOC_USB_SERIAL_JTAG_SUPPORTED == 1")
+def test_usj_secondary_console(chip, run_firmware):
+    dut = run_firmware("usj_console")
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 1
+
+
 @pytest.mark.requires("QEMU_HWLP == 1 and QEMU_PIE == 1")
 def test_pie_hwlp_smoke(chip, run_firmware):
     dut = run_firmware("pie_hwlp_smoke")
