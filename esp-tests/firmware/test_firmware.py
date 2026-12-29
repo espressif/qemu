@@ -165,4 +165,4 @@ def test_esp32s3_tie(chip, run_firmware):
 def test_esp32s3_tie_bounds(chip, run_firmware):
     dut = run_firmware("esp32s3_tie_bounds")
     dut.expect_unity_test_output(timeout=60)
-    assert len(dut.testsuite.testcases) == 4
+    assert len(dut.testsuite.testcases) == 10

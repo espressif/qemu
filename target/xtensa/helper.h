@@ -179,7 +179,7 @@ DEF_HELPER_3(mv_qr_s3, void, env, i32, i32)
 
 DEF_HELPER_2(ld_accx_s3, void, env, i64)
 DEF_HELPER_1(st_accx_s3, i64, env)
-DEF_HELPER_2(srs_accx_s3, i32, env, i32)
+DEF_HELPER_3(srs_accx_s3, i32, env, i32, i32)
 
 DEF_HELPER_3(ld_ua_state_s3, void, env, i64, i32)
 DEF_HELPER_2(st_ua_state_s3, i64, env, i32)

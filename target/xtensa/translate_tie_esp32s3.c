@@ -6,6 +6,7 @@
 #include "tcg/tcg-op.h"
 #include "tcg/tcg-temp-internal.h"
 #include "qemu/log.h"
+#include "qemu/bitops.h"
 #include "qemu/qemu-print.h"
 #include "exec/cpu_ldst.h"
 #include "semihosting/semihost.h"
@@ -167,21 +168,76 @@ static void load_qacc(uint8_t*  src, QACC_reg* dest);
 static void save_qacc20(QACC_reg* src, uint8_t* dest);
 static void save_qacc40(QACC_reg* src, uint8_t* dest);
 
-static void load_qacc(uint8_t* src, QACC_reg* dest)
+static inline int64_t s3_clamp_i64(int64_t v, int64_t lo, int64_t hi)
 {
-    for (int i=0 ; i< 4 ; i++)
-    {
-        dest->s20[0 + i*2] = ((((uint32_t)src[2 + i*5]) << 16) |(((uint32_t)src[1 + i*5]) << 8) | ((uint32_t)src[0 + i*5])) << 12;
-        dest->s20[0 + i*2] = dest->s20[0 + i*2] >> 12;
+    if (v > hi) {
+        return hi;
+    }
+    if (v < lo) {
+        return lo;
+    }
+    return v;
+}
 
-        dest->s20[1 + i*2] = ((((uint32_t)src[4 + i*5]) << 12) |(((uint32_t)src[3 + i*5]) << 4) | ((uint32_t)src[2 + i*5] >> 4)) << 12;
-        dest->s20[1 + i*2] = dest->s20[1 + i*2] >> 12;
+static inline int32_t s3_asr_zero_i32(int32_t v, uint32_t shift, uint32_t width)
+{
+    return shift < width ? (v >> shift) : 0;
+}
+
+static inline uint32_t s3_lsr_zero_u32(uint32_t v, uint32_t shift,
+                                       uint32_t width)
+{
+    return shift < width ? (v >> shift) : 0;
+}
+
+static inline int64_t s3_asr_zero_i64(int64_t v, uint32_t shift, uint32_t width)
+{
+    return shift < width ? (v >> shift) : 0;
+}
+
+static inline int16_t s3_cmul_prod_shift(int16_t a, int16_t b,
+                                         int16_t c, int16_t d,
+                                         bool sub, uint32_t sar)
+{
+    int64_t p0 = (int64_t)a * (int64_t)b;
+    int64_t p1 = (int64_t)c * (int64_t)d;
+    int32_t sum = (int32_t)s3_clamp_i64(sub ? (p0 - p1) : (p0 + p1),
+                                        INT32_MIN, INT32_MAX);
+
+    return (int16_t)s3_asr_zero_i32(sum, sar & 0x3f, 32);
+}
+
+static inline int16_t s3_fft_prod_shift(int16_t a, int16_t b,
+                                        int16_t c, int16_t d,
+                                        bool sub, uint32_t sar)
+{
+    uint32_t p0 = (uint32_t)((int32_t)a * (int32_t)b);
+    uint32_t p1 = (uint32_t)((int32_t)c * (int32_t)d);
+    int32_t sum = (int32_t)(sub ? (p0 - p1) : (p0 + p1));
+
+    return (int16_t)s3_asr_zero_i32(sum, sar & 0x3f, 32);
+}
+
+static void load_qacc(uint8_t *src, QACC_reg *dest)
+{
+    for (int i = 0; i < 4; i++) {
+        uint32_t lo = ((uint32_t)src[2 + i * 5] << 16) |
+                      ((uint32_t)src[1 + i * 5] << 8) |
+                      (uint32_t)src[0 + i * 5];
+        uint32_t hi = ((uint32_t)src[4 + i * 5] << 12) |
+                      ((uint32_t)src[3 + i * 5] << 4) |
+                      ((uint32_t)src[2 + i * 5] >> 4);
+        dest->s20[0 + i * 2] = sextract32(lo, 0, 20);
+        dest->s20[1 + i * 2] = sextract32(hi, 0, 20);
     }
 
-    for (int i=0 ; i< 4 ; i++)
-    {
-        dest->s40[i] = ((((uint64_t)src[4 + i*5]) << 32) | (((uint64_t)src[3 + i*5]) << 24)| (((uint64_t)src[2 + i*5]) << 16)| (((uint64_t)src[1 + i*5]) << 8) | ((uint64_t)src[0 + i*5])) << 24;
-        dest->s40[i] = dest->s40[i] >> 24;
+    for (int i = 0; i < 4; i++) {
+        uint64_t val = ((uint64_t)src[4 + i * 5] << 32) |
+                       ((uint64_t)src[3 + i * 5] << 24) |
+                       ((uint64_t)src[2 + i * 5] << 16) |
+                       ((uint64_t)src[1 + i * 5] << 8) |
+                       (uint64_t)src[0 + i * 5];
+        dest->s40[i] = sextract64(val, 0, 40);
     }
 }
 static void save_qacc20(QACC_reg* src, uint8_t* dest)
@@ -441,12 +497,11 @@ void HELPER(wur_s3)(CPUXtensaState *env, uint32_t data, uint32_t wrur_reg)
     switch ((wrur_type)wrur_reg)
     {
     case wrur_accx_0:
-        ((uint32_t*)(&tie->ACCX))[0] = data;
-        tie->ACCX &= 0x000000ffffffffff;
+        tie->ACCX = ((uint64_t)tie->ACCX & 0xff00000000ULL) | data;
         break;
     case wrur_accx_1:
-        ((uint32_t*)(&tie->ACCX))[1] = data;
-        tie->ACCX &= 0x000000ffffffffff;
+        tie->ACCX = ((uint64_t)tie->ACCX & 0xffffffffULL) |
+                    ((uint64_t)(data & 0xff) << 32);
         break;
     case wrur_qacc_l_0:
     case wrur_qacc_l_1:
@@ -516,10 +571,10 @@ uint32_t HELPER(rur_s3)(CPUXtensaState *env, uint32_t wrur_reg)
     switch ((wrur_type)wrur_reg)
     {
     case wrur_accx_0:
-        result = ((uint32_t*)(&tie->ACCX))[0];
+        result = (uint32_t)((uint64_t)tie->ACCX & 0xffffffffULL);
         break;
     case wrur_accx_1:
-        result = ((uint32_t*)(&tie->ACCX))[1];
+        result = (uint32_t)(((uint64_t)tie->ACCX >> 32) & 0xffULL);
         break;
     case wrur_qacc_l_0:
     case wrur_qacc_l_1:
@@ -991,19 +1046,20 @@ static void translate_mv_qr_s3(DisasContext *dc, const OpcodeArg arg[], const ui
         tcg_temp_free_i32(qx);
 }
 
-uint64_t HELPER(fft_vst_64_s3)(CPUXtensaState *env, uint32_t qv, uint32_t sar2, uint32_t low_high)
+uint64_t HELPER(fft_vst_64_s3)(CPUXtensaState *env, uint32_t qv, uint32_t sar2,
+                               uint32_t low_high)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int32_t* prt_result = (int32_t*)&result;
-    if (0 == low_high)
-    {
-        prt_result[0] = tie->Q[qv].u32[3] >> sar2;
-        prt_result[1] = tie->Q[qv].u32[2] >> sar2;
-    } else 
-    {
-        prt_result[0] = tie->Q[qv].u32[1] >> sar2;
-        prt_result[1] = tie->Q[qv].u32[0] >> sar2;
+    int32_t *prt_result = (int32_t *)&result;
+    uint32_t shift = sar2 & 1;
+
+    if (low_high == 0) {
+        prt_result[0] = tie->Q[qv].s32[3] >> shift;
+        prt_result[1] = tie->Q[qv].s32[2] >> shift;
+    } else {
+        prt_result[0] = tie->Q[qv].s32[1] >> shift;
+        prt_result[1] = tie->Q[qv].s32[0] >> shift;
     }
     return result;
 }
@@ -1456,116 +1512,94 @@ static void translate_zip_s3(DisasContext *dc, const OpcodeArg arg[], const uint
 }
 
 
-void HELPER(vadds_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx, uint32_t qy, uint32_t op_type)
+void HELPER(vadds_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
+                      uint32_t qy, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    if (ldqa_s8 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            int16_t result = (int16_t)tie->Q[qx].s8[i] + (int16_t)tie->Q[qy].s8[i];
-            if (result > 0x7f) result = 0x7f;
-            if (result < -0x7f) result = -0x7f;
-            tie->Q[qz].s8[i] = result;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+
+    if (ldqa_s8 == (ldqa_type)op_type) {
+        for (int i = 0; i < 16; i++) {
+            int32_t res = (int32_t)tie->Q[qx].s8[i] +
+                          (int32_t)tie->Q[qy].s8[i];
+            tie->Q[qz].s8[i] = (int8_t)s3_clamp_i64(res, INT8_MIN, INT8_MAX);
         }
-    } else if (ldqa_s16 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            int32_t result = (int32_t)tie->Q[qx].s16[i] + (int32_t)tie->Q[qy].s16[i];
-            if (result > 0x7fff) result = 0x7fff;
-            if (result < -0x7fff) result = -0x7fff;
-            tie->Q[qz].s16[i] = result;
+    } else if (ldqa_s16 == (ldqa_type)op_type) {
+        for (int i = 0; i < 8; i++) {
+            int32_t res = (int32_t)tie->Q[qx].s16[i] +
+                          (int32_t)tie->Q[qy].s16[i];
+            tie->Q[qz].s16[i] = (int16_t)s3_clamp_i64(res, INT16_MIN,
+                                                      INT16_MAX);
         }
-    } else if (ldqa_s32 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            int64_t result = (int64_t)tie->Q[qx].s32[i] + (int64_t)tie->Q[qy].s32[i];
-            if (result > 0x7fffffff) result = 0x7fffffff;
-            if (result < -0x7fffffff) result = -0x7fffffff;
-            tie->Q[qz].s32[i] = result;
+    } else if (ldqa_s32 == (ldqa_type)op_type) {
+        for (int i = 0; i < 4; i++) {
+            int64_t res = (int64_t)tie->Q[qx].s32[i] +
+                          (int64_t)tie->Q[qy].s32[i];
+            tie->Q[qz].s32[i] = (int32_t)s3_clamp_i64(res, INT32_MIN,
+                                                      INT32_MAX);
         }
-    } else if (ldqa_u8 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            uint16_t result = (uint16_t)tie->Q[qx].u8[i] + (uint16_t)tie->Q[qy].u8[i];
-            if (result > 0xff) result = 0xff;
-            tie->Q[qz].u8[i] = result;
+    } else if (ldqa_u8 == (ldqa_type)op_type) {
+        for (int i = 0; i < 16; i++) {
+            uint32_t res = (uint32_t)tie->Q[qx].u8[i] +
+                           (uint32_t)tie->Q[qy].u8[i];
+            tie->Q[qz].u8[i] = res > UINT8_MAX ? UINT8_MAX : (uint8_t)res;
         }
-    } else if (ldqa_u16 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            uint32_t result = (uint32_t)tie->Q[qx].u16[i] + (uint32_t)tie->Q[qy].u16[i];
-            if (result > 0xffff) result = 0xffff;
-            tie->Q[qz].u16[i] = result;
+    } else if (ldqa_u16 == (ldqa_type)op_type) {
+        for (int i = 0; i < 8; i++) {
+            uint32_t res = (uint32_t)tie->Q[qx].u16[i] +
+                           (uint32_t)tie->Q[qy].u16[i];
+            tie->Q[qz].u16[i] = res > UINT16_MAX ? UINT16_MAX : (uint16_t)res;
         }
-    } else if (ldqa_u32 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            uint64_t result = (uint64_t)tie->Q[qx].u32[i] + (uint64_t)tie->Q[qy].u32[i];
-            if (result > 0xffffffff) result = 0xffffffff;
-            tie->Q[qz].u32[i] = result;
+    } else if (ldqa_u32 == (ldqa_type)op_type) {
+        for (int i = 0; i < 4; i++) {
+            uint64_t res = (uint64_t)tie->Q[qx].u32[i] +
+                           (uint64_t)tie->Q[qy].u32[i];
+            tie->Q[qz].u32[i] = res > UINT32_MAX ? UINT32_MAX : (uint32_t)res;
         }
     }
 }
 
-void HELPER(vsubs_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx, uint32_t qy, uint32_t op_type)
+void HELPER(vsubs_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
+                      uint32_t qy, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    if (ldqa_s8 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            int16_t result = (int16_t)tie->Q[qx].s8[i] - (int16_t)tie->Q[qy].s8[i];
-            if (result > 0x7f) result = 0x7f;
-            if (result < -0x7f) result = -0x7f;
-            tie->Q[qz].s8[i] = result;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+
+    if (ldqa_s8 == (ldqa_type)op_type) {
+        for (int i = 0; i < 16; i++) {
+            int32_t res = (int32_t)tie->Q[qx].s8[i] -
+                          (int32_t)tie->Q[qy].s8[i];
+            tie->Q[qz].s8[i] = (int8_t)s3_clamp_i64(res, INT8_MIN, INT8_MAX);
         }
-    } else if (ldqa_s16 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            int32_t result = (int32_t)tie->Q[qx].s16[i] - (int32_t)tie->Q[qy].s16[i];
-            if (result > 0x7fff) result = 0x7fff;
-            if (result < -0x7fff) result = -0x7fff;
-            tie->Q[qz].s16[i] = result;
+    } else if (ldqa_s16 == (ldqa_type)op_type) {
+        for (int i = 0; i < 8; i++) {
+            int32_t res = (int32_t)tie->Q[qx].s16[i] -
+                          (int32_t)tie->Q[qy].s16[i];
+            tie->Q[qz].s16[i] = (int16_t)s3_clamp_i64(res, INT16_MIN,
+                                                      INT16_MAX);
         }
-    } else if (ldqa_s32 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            int64_t result = (int64_t)tie->Q[qx].s32[i] - (int64_t)tie->Q[qy].s32[i];
-            if (result > 0x7fffffff) result = 0x7fffffff;
-            if (result < -0x7fffffff) result = -0x7fffffff;
-            tie->Q[qz].s32[i] = result;
+    } else if (ldqa_s32 == (ldqa_type)op_type) {
+        for (int i = 0; i < 4; i++) {
+            int64_t res = (int64_t)tie->Q[qx].s32[i] -
+                          (int64_t)tie->Q[qy].s32[i];
+            tie->Q[qz].s32[i] = (int32_t)s3_clamp_i64(res, INT32_MIN,
+                                                      INT32_MAX);
         }
-    } else if (ldqa_u8 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            uint16_t result = (uint16_t)tie->Q[qx].u8[i] - (uint16_t)tie->Q[qy].u8[i];
-            if (result > 0xff) result = 0xff;
-            tie->Q[qz].u8[i] = result;
+    } else if (ldqa_u8 == (ldqa_type)op_type) {
+        for (int i = 0; i < 16; i++) {
+            int32_t res = (int32_t)tie->Q[qx].u8[i] -
+                          (int32_t)tie->Q[qy].u8[i];
+            tie->Q[qz].u8[i] = (uint8_t)s3_clamp_i64(res, 0, UINT8_MAX);
         }
-    } else if (ldqa_u16 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            uint32_t result = (uint32_t)tie->Q[qx].u16[i] - (uint32_t)tie->Q[qy].u16[i];
-            if (result > 0xffff) result = 0xffff;
-            tie->Q[qz].u16[i] = result;
+    } else if (ldqa_u16 == (ldqa_type)op_type) {
+        for (int i = 0; i < 8; i++) {
+            int32_t res = (int32_t)tie->Q[qx].u16[i] -
+                          (int32_t)tie->Q[qy].u16[i];
+            tie->Q[qz].u16[i] = (uint16_t)s3_clamp_i64(res, 0, UINT16_MAX);
         }
-    } else if (ldqa_u32 == (ldqa_type)op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            uint64_t result = (uint64_t)tie->Q[qx].u32[i] - (uint64_t)tie->Q[qy].u32[i];
-            if (result > 0xffffffff) result = 0xffffffff;
-            tie->Q[qz].u32[i] = result;
+    } else if (ldqa_u32 == (ldqa_type)op_type) {
+        for (int i = 0; i < 4; i++) {
+            int64_t res = (int64_t)tie->Q[qx].u32[i] -
+                          (int64_t)tie->Q[qy].u32[i];
+            tie->Q[qz].u32[i] = (uint32_t)s3_clamp_i64(res, 0, UINT32_MAX);
         }
     }
 }
@@ -1674,36 +1708,35 @@ static void translate_vadds_s3(DisasContext *dc, const OpcodeArg arg[], const ui
     }
 }
 
-void HELPER(vmul_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx, uint32_t qy, uint32_t sar, uint32_t op_type)
+void HELPER(vmul_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
+                     uint32_t qy, uint32_t sar, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    if (vmul_s8 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 16; i++)
-        {
-            int16_t result = ((int16_t)tie->Q[qx].s8[i] * (int16_t)tie->Q[qy].s8[i]) >> sar;
-            tie->Q[qz].s8[i] = (int8_t)result;
-        }        
-    } else if (vmul_u8 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 16; i++)
-        {
-            uint16_t result = ((uint16_t)tie->Q[qx].u8[i] * (uint16_t)tie->Q[qy].u8[i]) >> sar;
-            tie->Q[qz].u8[i] = (uint8_t)result;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+    uint32_t shift = sar & 0x3f;
+
+    if (vmul_s8 == (vmul_type)op_type) {
+        for (size_t i = 0; i < 16; i++) {
+            int32_t prod = (int32_t)tie->Q[qx].s8[i] *
+                           (int32_t)tie->Q[qy].s8[i];
+            tie->Q[qz].s8[i] = (int8_t)s3_asr_zero_i32(prod, shift, 16);
         }
-    } else if (vmul_s16 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 8; i++)
-        {
-            int32_t result = ((int32_t)tie->Q[qx].s16[i] * (int32_t)tie->Q[qy].s16[i]) >> sar;
-            tie->Q[qz].s16[i] = (int16_t)result;
-        }        
-    } else if (vmul_u16 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 8; i++)
-        {
-            uint32_t result = ((uint32_t)tie->Q[qx].u16[i] * (uint32_t)tie->Q[qy].u16[i]) >> sar;
-            tie->Q[qz].u16[i] = (uint32_t)result;
+    } else if (vmul_u8 == (vmul_type)op_type) {
+        for (size_t i = 0; i < 16; i++) {
+            uint32_t prod = (uint32_t)tie->Q[qx].u8[i] *
+                            (uint32_t)tie->Q[qy].u8[i];
+            tie->Q[qz].u8[i] = (uint8_t)s3_lsr_zero_u32(prod, shift, 16);
+        }
+    } else if (vmul_s16 == (vmul_type)op_type) {
+        for (size_t i = 0; i < 8; i++) {
+            int32_t prod = (int32_t)tie->Q[qx].s16[i] *
+                           (int32_t)tie->Q[qy].s16[i];
+            tie->Q[qz].s16[i] = (int16_t)s3_asr_zero_i32(prod, shift, 32);
+        }
+    } else if (vmul_u16 == (vmul_type)op_type) {
+        for (size_t i = 0; i < 8; i++) {
+            uint32_t prod = (uint32_t)tie->Q[qx].u16[i] *
+                            (uint32_t)tie->Q[qy].u16[i];
+            tie->Q[qz].u16[i] = (uint16_t)s3_lsr_zero_u32(prod, shift, 32);
         }
     }
 }
@@ -1724,13 +1757,7 @@ static void translate_vmul_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 qx  = tcg_constant_i32((uint32_t)arg[start_index + 1].imm);
     TCGv_i32 qy  = tcg_constant_i32((uint32_t)arg[start_index + 2].imm);
     TCGv_i32 op_type  = tcg_constant_i32((uint32_t)par[0]);
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_vmul_s3(tcg_env, qz, qx, qy, dc->sar_m32, op_type);
-    } else 
-    {
-        gen_helper_vmul_s3(tcg_env, qz, qx, qy, cpu_SR[SAR], op_type);
-    }
+    gen_helper_vmul_s3(tcg_env, qz, qx, qy, cpu_SR[SAR], op_type);
     tcg_temp_free_i32(op_type);
     tcg_temp_free_i32(qz);
     tcg_temp_free_i32(qx);
@@ -1747,52 +1774,29 @@ static void translate_vmul_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     }
 }
 
-void HELPER(cmul_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx, uint32_t qy, uint32_t sar, uint32_t op_type)
+void HELPER(cmul_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
+                     uint32_t qy, uint32_t sar, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int32_t result = 0;
-    if (0 == op_type)
-    {
-        result = (((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[0]) - ((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[1])) >> sar;
-        tie->Q[qz].s16[0] = result;
-        result = (((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[1]) + ((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[0])) >> sar;
-        tie->Q[qz].s16[1] = result;
-        result = (((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[2]) - ((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[3])) >> sar;
-        tie->Q[qz].s16[2] = result;
-        result = (((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[3]) + ((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[2])) >> sar;
-        tie->Q[qz].s16[3] = result;
-    } else if (1 == op_type)
-    {
-        result = (((int32_t)tie->Q[qx].s16[0 + 4])*((int32_t)tie->Q[qy].s16[0 + 4]) - ((int32_t)tie->Q[qx].s16[1 + 4])*((int32_t)tie->Q[qy].s16[1 + 4])) >> sar;
-        tie->Q[qz].s16[0 + 4] = result;
-        result = (((int32_t)tie->Q[qx].s16[0 + 4])*((int32_t)tie->Q[qy].s16[1 + 4]) + ((int32_t)tie->Q[qx].s16[1 + 4])*((int32_t)tie->Q[qy].s16[0 + 4])) >> sar;
-        tie->Q[qz].s16[1 + 4] = result;
-        result = (((int32_t)tie->Q[qx].s16[2 + 4])*((int32_t)tie->Q[qy].s16[2 + 4]) - ((int32_t)tie->Q[qx].s16[3 + 4])*((int32_t)tie->Q[qy].s16[3 + 4])) >> sar;
-        tie->Q[qz].s16[2 + 4] = result;
-        result = (((int32_t)tie->Q[qx].s16[2 + 4])*((int32_t)tie->Q[qy].s16[3 + 4]) + ((int32_t)tie->Q[qx].s16[3 + 4])*((int32_t)tie->Q[qy].s16[2 + 4])) >> sar;
-        tie->Q[qz].s16[3 + 4] = result;        
-    } else if (2 == op_type)
-    {
-        result = (((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[0]) + ((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[1])) >> sar;
-        tie->Q[qz].s16[0] = result;
-        result = (((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[1]) - ((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[0])) >> sar;
-        tie->Q[qz].s16[1] = result;
-        result = (((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[2]) + ((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[3])) >> sar;
-        tie->Q[qz].s16[2] = result;
-        result = (((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[3]) - ((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[2])) >> sar;
-        tie->Q[qz].s16[3] = result;
-        
-    } else if (3 == op_type)
-    {
-        result = (((int32_t)tie->Q[qx].s16[0 + 4])*((int32_t)tie->Q[qy].s16[0 + 4]) + ((int32_t)tie->Q[qx].s16[1 + 4])*((int32_t)tie->Q[qy].s16[1 + 4])) >> sar;
-        tie->Q[qz].s16[0 + 4] = result;
-        result = (((int32_t)tie->Q[qx].s16[0 + 4])*((int32_t)tie->Q[qy].s16[1 + 4]) - ((int32_t)tie->Q[qx].s16[1 + 4])*((int32_t)tie->Q[qy].s16[0 + 4])) >> sar;
-        tie->Q[qz].s16[1 + 4] = result;
-        result = (((int32_t)tie->Q[qx].s16[2 + 4])*((int32_t)tie->Q[qy].s16[2 + 4]) + ((int32_t)tie->Q[qx].s16[3 + 4])*((int32_t)tie->Q[qy].s16[3 + 4])) >> sar;
-        tie->Q[qz].s16[2 + 4] = result;
-        result = (((int32_t)tie->Q[qx].s16[2 + 4])*((int32_t)tie->Q[qy].s16[3 + 4]) - ((int32_t)tie->Q[qx].s16[3 + 4])*((int32_t)tie->Q[qy].s16[2 + 4])) >> sar;
-        tie->Q[qz].s16[3 + 4] = result;                
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+    int base = (op_type & 1) ? 4 : 0;
+    bool conj = (op_type & 2) != 0;
+    int16_t x0 = tie->Q[qx].s16[base + 0];
+    int16_t x1 = tie->Q[qx].s16[base + 1];
+    int16_t x2 = tie->Q[qx].s16[base + 2];
+    int16_t x3 = tie->Q[qx].s16[base + 3];
+    int16_t y0 = tie->Q[qy].s16[base + 0];
+    int16_t y1 = tie->Q[qy].s16[base + 1];
+    int16_t y2 = tie->Q[qy].s16[base + 2];
+    int16_t y3 = tie->Q[qy].s16[base + 3];
+
+    if (op_type > 3) {
+        return;
     }
+
+    tie->Q[qz].s16[base + 0] = s3_cmul_prod_shift(x0, y0, x1, y1, !conj, sar);
+    tie->Q[qz].s16[base + 1] = s3_cmul_prod_shift(x0, y1, x1, y0, conj, sar);
+    tie->Q[qz].s16[base + 2] = s3_cmul_prod_shift(x2, y2, x3, y3, !conj, sar);
+    tie->Q[qz].s16[base + 3] = s3_cmul_prod_shift(x2, y3, x3, y2, conj, sar);
 }
 
 static void translate_cmul_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -1813,14 +1817,7 @@ static void translate_cmul_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     TCGv_i32 qx = tcg_constant_i32((uint32_t)arg[start_index + 1].imm);
     TCGv_i32 qy = tcg_constant_i32((uint32_t)arg[start_index + 2].imm);
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)arg[start_index + 3].imm);
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_cmul_s3(tcg_env, qz, qx, qy, dc->sar_m32, op_type);
-    }
-    else
-    {
-        gen_helper_cmul_s3(tcg_env, qz, qx, qy, cpu_SR[SAR], op_type);
-    }
+    gen_helper_cmul_s3(tcg_env, qz, qx, qy, cpu_SR[SAR], op_type);
     tcg_temp_free_i32(op_type);
     tcg_temp_free_i32(qz);
     tcg_temp_free_i32(qx);
@@ -1836,66 +1833,43 @@ static void translate_cmul_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     }
 }
 
-void HELPER(vmulas_accx_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy, uint32_t op_type)
+void HELPER(vmulas_accx_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy,
+                            uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    if (vmul_s8 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 16; i++)
-        {
-            tie->ACCX += (int16_t)tie->Q[qx].s8[i] * (int16_t)tie->Q[qy].s8[i];
-        }
-        if (tie->ACCX > 0x7fffffffff)
-        {
-            tie->ACCX = 0x7fffffffff;
-        }
-        if (tie->ACCX < -0x7fffffffff)
-        {
-            tie->ACCX = -0x7fffffffff;
-        }
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
 
-    } else if (vmul_u8 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 16; i++)
-        {
-            tie->ACCX += (uint16_t)tie->Q[qx].u8[i] * (uint16_t)tie->Q[qy].u8[i];
+    if (vmul_s8 == (vmul_type)op_type) {
+        int64_t acc = sextract64(tie->ACCX, 0, 40);
+        for (size_t i = 0; i < 16; i++) {
+            acc += (int32_t)tie->Q[qx].s8[i] * (int32_t)tie->Q[qy].s8[i];
         }
-        if (tie->ACCX > 0xffffffffff)
-        {
-            tie->ACCX = 0xffffffffff;
+        acc = s3_clamp_i64(acc, -0x8000000000LL, 0x7fffffffffLL);
+        tie->ACCX = (uint64_t)acc & 0x000000ffffffffffULL;
+    } else if (vmul_u8 == (vmul_type)op_type) {
+        uint64_t acc = (uint64_t)tie->ACCX & 0x000000ffffffffffULL;
+        for (size_t i = 0; i < 16; i++) {
+            acc += (uint32_t)tie->Q[qx].u8[i] * (uint32_t)tie->Q[qy].u8[i];
         }
-        if (tie->ACCX < 0)
-        {
-            tie->ACCX = 0;
+        if (acc > 0x000000ffffffffffULL) {
+            acc = 0x000000ffffffffffULL;
         }
-    } else if (vmul_s16 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 8; i++)
-        {
-            tie->ACCX += (int32_t)tie->Q[qx].s16[i] * (int32_t)tie->Q[qy].s16[i];
-        }        
-        if (tie->ACCX > 0x7fffffffff)
-        {
-            tie->ACCX = 0x7fffffffff;
+        tie->ACCX = acc;
+    } else if (vmul_s16 == (vmul_type)op_type) {
+        int64_t acc = sextract64(tie->ACCX, 0, 40);
+        for (size_t i = 0; i < 8; i++) {
+            acc += (int64_t)tie->Q[qx].s16[i] * (int64_t)tie->Q[qy].s16[i];
         }
-        if (tie->ACCX < -0x7fffffffff)
-        {
-            tie->ACCX = -0x7fffffffff;
+        acc = s3_clamp_i64(acc, -0x8000000000LL, 0x7fffffffffLL);
+        tie->ACCX = (uint64_t)acc & 0x000000ffffffffffULL;
+    } else if (vmul_u16 == (vmul_type)op_type) {
+        uint64_t acc = (uint64_t)tie->ACCX & 0x000000ffffffffffULL;
+        for (size_t i = 0; i < 8; i++) {
+            acc += (uint64_t)tie->Q[qx].u16[i] * (uint64_t)tie->Q[qy].u16[i];
         }
-    } else if (vmul_u16 == (vmul_type)op_type)
-    {
-        for (size_t i = 0; i < 8; i++)
-        {
-            tie->ACCX += (uint32_t)tie->Q[qx].u16[i] * (uint32_t)tie->Q[qy].u16[i];
-        }        
-        if (tie->ACCX > 0xffffffffff)
-        {
-            tie->ACCX = 0xffffffffff;
+        if (acc > 0x000000ffffffffffULL) {
+            acc = 0x000000ffffffffffULL;
         }
-        if (tie->ACCX < 0)
-        {
-            tie->ACCX = 0;
-        }
+        tie->ACCX = acc;
     }
 }
 
@@ -1943,59 +1917,67 @@ static void translate_vmulas_accx_s3(DisasContext *dc, const OpcodeArg arg[], co
     }
 }
 
-void HELPER(vmulas_qacc_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy, uint32_t op_type)
+void HELPER(vmulas_qacc_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy,
+                            uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     QACC_reg q_req_l;
     QACC_reg q_req_h;
+
     load_qacc(tie->ACCQ[0].u8, &q_req_l);
     load_qacc(tie->ACCQ[1].u8, &q_req_h);
 
-    if (vmul_s8 == (vmul_type)op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            q_req_l.s20[i] += (int32_t)tie->Q[qx].s8[i]*(int32_t)tie->Q[qy].s8[i];
-            if (q_req_l.s20[i] > 0x7ffff) q_req_l.s20[i] = 0x7ffff;
-            if (q_req_l.s20[i] < -0x7ffff) q_req_l.s20[i] = -0x7ffff;
-            q_req_h.s20[i] += (int32_t)tie->Q[qx].s8[i + 8]*(int32_t)tie->Q[qy].s8[i + 8];
-            if (q_req_h.s20[i] > 0x7ffff) q_req_h.s20[i] = 0x7ffff;
-            if (q_req_h.s20[i] < -0x7ffff) q_req_h.s20[i] = -0x7ffff;
+    if (vmul_s8 == (vmul_type)op_type) {
+        for (int i = 0; i < 8; i++) {
+            int32_t vl = q_req_l.s20[i] +
+                         (int32_t)tie->Q[qx].s8[i] *
+                         (int32_t)tie->Q[qy].s8[i];
+            int32_t vh = q_req_h.s20[i] +
+                         (int32_t)tie->Q[qx].s8[i + 8] *
+                         (int32_t)tie->Q[qy].s8[i + 8];
+            q_req_l.s20[i] = (int32_t)s3_clamp_i64(vl, -0x80000, 0x7ffff);
+            q_req_h.s20[i] = (int32_t)s3_clamp_i64(vh, -0x80000, 0x7ffff);
         }
         save_qacc20(&q_req_l, tie->ACCQ[0].u8);
         save_qacc20(&q_req_h, tie->ACCQ[1].u8);
-    } else if (vmul_u8 == (vmul_type)op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            q_req_l.u20[i] += (uint32_t)tie->Q[qx].u8[i]*(uint32_t)tie->Q[qy].u8[i];
-            if (q_req_l.u20[i] > 0xfffff) q_req_l.u20[i] = -0xfffff;
-            q_req_h.u20[i] += (uint32_t)tie->Q[qx].u8[i + 8]*(uint32_t)tie->Q[qy].u8[i + 8];
-            if (q_req_h.u20[i] > 0xfffff) q_req_h.u20[i] = -0xfffff;
+    } else if (vmul_u8 == (vmul_type)op_type) {
+        for (int i = 0; i < 8; i++) {
+            uint32_t vl = (q_req_l.u20[i] & 0xfffffu) +
+                          (uint32_t)tie->Q[qx].u8[i] *
+                          (uint32_t)tie->Q[qy].u8[i];
+            uint32_t vh = (q_req_h.u20[i] & 0xfffffu) +
+                          (uint32_t)tie->Q[qx].u8[i + 8] *
+                          (uint32_t)tie->Q[qy].u8[i + 8];
+            q_req_l.u20[i] = vl > 0xfffffu ? 0xfffffu : vl;
+            q_req_h.u20[i] = vh > 0xfffffu ? 0xfffffu : vh;
         }
         save_qacc20(&q_req_l, tie->ACCQ[0].u8);
         save_qacc20(&q_req_h, tie->ACCQ[1].u8);
-    } else if (vmul_s16 == (vmul_type)op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            q_req_l.s40[i] += (int64_t)tie->Q[qx].s16[i]*(int64_t)tie->Q[qy].s16[i];
-            if (q_req_l.s40[i] > 0x7fffffffff) q_req_l.s40[i] = 0x7fffffffff;
-            if (q_req_l.s40[i] < -0x7fffffffff) q_req_l.s40[i] = -0x7fffffffff;
-            q_req_h.s40[i] += (int64_t)tie->Q[qx].s16[i + 4]*(int64_t)tie->Q[qy].s16[i + 4];
-            if (q_req_h.s40[i] > 0x7fffffffff) q_req_h.s40[i] = 0x7fffffffff;
-            if (q_req_h.s40[i] < -0x7fffffffff) q_req_h.s40[i] = -0x7fffffffff;
+    } else if (vmul_s16 == (vmul_type)op_type) {
+        for (int i = 0; i < 4; i++) {
+            int64_t vl = q_req_l.s40[i] +
+                         (int64_t)tie->Q[qx].s16[i] *
+                         (int64_t)tie->Q[qy].s16[i];
+            int64_t vh = q_req_h.s40[i] +
+                         (int64_t)tie->Q[qx].s16[i + 4] *
+                         (int64_t)tie->Q[qy].s16[i + 4];
+            q_req_l.s40[i] = s3_clamp_i64(vl, -0x8000000000LL, 0x7fffffffffLL);
+            q_req_h.s40[i] = s3_clamp_i64(vh, -0x8000000000LL, 0x7fffffffffLL);
         }
         save_qacc40(&q_req_l, tie->ACCQ[0].u8);
         save_qacc40(&q_req_h, tie->ACCQ[1].u8);
-    } else if (vmul_u16 == (vmul_type)op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            q_req_l.u40[i] += (int64_t)tie->Q[qx].u16[i]*(int64_t)tie->Q[qy].u16[i];
-            if (q_req_l.u40[i] > 0xffffffffff) q_req_l.u40[i] = 0xffffffffff;
-            q_req_h.u40[i] += (int64_t)tie->Q[qx].u16[i + 4]*(int64_t)tie->Q[qy].u16[i + 4];
-            if (q_req_h.u40[i] > 0xffffffffff) q_req_h.u40[i] = 0xffffffffff;
+    } else if (vmul_u16 == (vmul_type)op_type) {
+        for (int i = 0; i < 4; i++) {
+            uint64_t vl = (q_req_l.u40[i] & 0x000000ffffffffffULL) +
+                          (uint64_t)tie->Q[qx].u16[i] *
+                          (uint64_t)tie->Q[qy].u16[i];
+            uint64_t vh = (q_req_h.u40[i] & 0x000000ffffffffffULL) +
+                          (uint64_t)tie->Q[qx].u16[i + 4] *
+                          (uint64_t)tie->Q[qy].u16[i + 4];
+            q_req_l.u40[i] = vl > 0x000000ffffffffffULL ?
+                             0x000000ffffffffffULL : vl;
+            q_req_h.u40[i] = vh > 0x000000ffffffffffULL ?
+                             0x000000ffffffffffULL : vh;
         }
         save_qacc40(&q_req_l, tie->ACCQ[0].u8);
         save_qacc40(&q_req_h, tie->ACCQ[1].u8);
@@ -2072,42 +2054,36 @@ static void translate_vmulas_qacc_s3(DisasContext *dc, const OpcodeArg arg[], co
     }
 }
 
-void HELPER(vsmulas_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy, uint32_t op_type, uint32_t sel)
+void HELPER(vsmulas_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy,
+                        uint32_t op_type, uint32_t sel)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     QACC_reg q_req_l;
     QACC_reg q_req_h;
+
     load_qacc(tie->ACCQ[0].u8, &q_req_l);
     load_qacc(tie->ACCQ[1].u8, &q_req_h);
 
-    if (op_type == vmul_s8)
-    {
+    if (op_type == vmul_s8) {
         int32_t tmp_s = tie->Q[qy].s8[sel];
-        for (int i=0 ; i< 8 ; i++)
-        {
-            q_req_l.s20[i] += (int32_t)tie->Q[qx].s8[i] * tmp_s;
-            if (q_req_l.s20[i] > 0x7ffff) q_req_l.s20[i] = 0x7ffff;
-            if (q_req_l.s20[i] < -0x7ffff) q_req_l.s20[i] = -0x7ffff;
-            
-            q_req_h.s20[i] += (int32_t)tie->Q[qx].s8[i + 8] * tmp_s;
-            if (q_req_h.s20[i] > 0x7ffff) q_req_h.s20[i] = 0x7ffff;
-            if (q_req_h.s20[i] < -0x7ffff) q_req_h.s20[i] = -0x7ffff;
+        for (int i = 0; i < 8; i++) {
+            int32_t vl = q_req_l.s20[i] + (int32_t)tie->Q[qx].s8[i] * tmp_s;
+            int32_t vh = q_req_h.s20[i] +
+                         (int32_t)tie->Q[qx].s8[i + 8] * tmp_s;
+            q_req_l.s20[i] = (int32_t)s3_clamp_i64(vl, -0x80000, 0x7ffff);
+            q_req_h.s20[i] = (int32_t)s3_clamp_i64(vh, -0x80000, 0x7ffff);
         }
 
         save_qacc20(&q_req_l, tie->ACCQ[0].u8);
         save_qacc20(&q_req_h, tie->ACCQ[1].u8);
-    } else if (op_type == vmul_s16)
-    {
-        int32_t tmp_s = tie->Q[qy].s16[sel];
-        for (int i=0 ; i< 4 ; i++)
-        {
-            q_req_l.s40[i] += (int32_t)tie->Q[qx].s16[i] * tmp_s;
-            if (q_req_l.s40[i] > 0x7fffffffff) q_req_l.s40[i] = 0x7fffffffff;
-            if (q_req_l.s40[i] < -0x7fffffffff) q_req_l.s40[i] = -0x7fffffffff;
-            
-            q_req_h.s40[i] += (int32_t)tie->Q[qx].s16[i + 4] * tmp_s;
-            if (q_req_h.s40[i] > 0x7fffffffff) q_req_h.s40[i] = 0x7fffffffff;
-            if (q_req_h.s40[i] < -0x7fffffffff) q_req_h.s40[i] = -0x7fffffffff;
+    } else if (op_type == vmul_s16) {
+        int64_t tmp_s = tie->Q[qy].s16[sel];
+        for (int i = 0; i < 4; i++) {
+            int64_t vl = q_req_l.s40[i] + (int64_t)tie->Q[qx].s16[i] * tmp_s;
+            int64_t vh = q_req_h.s40[i] +
+                         (int64_t)tie->Q[qx].s16[i + 4] * tmp_s;
+            q_req_l.s40[i] = s3_clamp_i64(vl, -0x8000000000LL, 0x7fffffffffLL);
+            q_req_h.s40[i] = s3_clamp_i64(vh, -0x8000000000LL, 0x7fffffffffLL);
         }
 
         save_qacc40(&q_req_l, tie->ACCQ[0].u8);
@@ -2147,64 +2123,55 @@ static void translate_vsmulas_qacc_s3(DisasContext *dc, const OpcodeArg arg[], c
     }
 }
 
-void HELPER(srcmb_qacc_s3)(CPUXtensaState *env, uint32_t qu, uint32_t a0, uint32_t op_type, uint32_t sel)
+void HELPER(srcmb_qacc_s3)(CPUXtensaState *env, uint32_t qu, uint32_t a0,
+                           uint32_t op_type, uint32_t sel)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     QACC_reg q_req_l;
     QACC_reg q_req_h;
+
     load_qacc(tie->ACCQ[0].u8, &q_req_l);
     load_qacc(tie->ACCQ[1].u8, &q_req_h);
-    if (vmul_s8 == op_type)
-    {
-        for (int i=0 ; i< 8 ; i++)
-        {
-            q_req_l.s20[i] = q_req_l.s20[i] >> a0;
-            q_req_h.s20[i] = q_req_h.s20[i] >> a0;
-            tie->Q[qu].s8[i] = q_req_l.s20[i];
-            tie->Q[qu].s8[i + 8] = q_req_h.s20[i];
-            if (q_req_l.s20[i] > 0x7f)
-            {
-                tie->Q[qu].s8[i] = 0x7f;
+    if (vmul_s8 == op_type) {
+        uint32_t shift = a0 & 0x1f;
+        /* sel2=1 biases each 20-bit lane by signed {a0[31], a0[19:1]}. */
+        int32_t rnd = sextract32(((a0 & 0x80000000u) >> 12) |
+                                 ((a0 >> 1) & 0x7ffffu), 0, 20);
+        for (int i = 0; i < 8; i++) {
+            int32_t vl = q_req_l.s20[i];
+            int32_t vh = q_req_h.s20[i];
+            if (sel & 1) {
+                vl = sextract32(vl >= 0 ? (vl + rnd) : (vl - rnd), 0, 20);
+                vh = sextract32(vh >= 0 ? (vh + rnd) : (vh - rnd), 0, 20);
             }
-            if (q_req_l.s20[i] < -0x7f)
-            {
-                tie->Q[qu].s8[i] = 0x80;
-            }
-            if (q_req_h.s20[i] > 0x7f)
-            {
-                tie->Q[qu].s8[i + 8] = 0x7f;
-            }
-            if (q_req_h.s20[i] < -0x7f)
-            {
-                tie->Q[qu].s8[i + 8] = 0x80;
-            }
+            vl = s3_asr_zero_i32(vl, shift, 20);
+            vh = s3_asr_zero_i32(vh, shift, 20);
+            q_req_l.s20[i] = vl;
+            q_req_h.s20[i] = vh;
+            tie->Q[qu].s8[i] = (int8_t)s3_clamp_i64(vl, INT8_MIN, INT8_MAX);
+            tie->Q[qu].s8[i + 8] = (int8_t)s3_clamp_i64(vh, INT8_MIN,
+                                                        INT8_MAX);
         }
         save_qacc20(&q_req_l, tie->ACCQ[0].u8);
         save_qacc20(&q_req_h, tie->ACCQ[1].u8);
-    } else if (vmul_s16 == op_type)
-    {
-        for (int i=0 ; i< 4 ; i++)
-        {
-            q_req_l.s40[i] = q_req_l.s40[i] >> a0;
-            q_req_h.s40[i] = q_req_h.s40[i] >> a0;
-            tie->Q[qu].s16[i] = q_req_l.s40[i];
-            tie->Q[qu].s16[i + 4] = q_req_h.s40[i];
-            if (q_req_l.s40[i] > 0x7fff)
-            {
-                tie->Q[qu].s16[i] = 0x7fff;
+    } else if (vmul_s16 == op_type) {
+        uint32_t shift = a0 & 0x3f;
+        int64_t rnd = (int64_t)((int32_t)a0 >> 1);
+        for (int i = 0; i < 4; i++) {
+            int64_t vl = q_req_l.s40[i];
+            int64_t vh = q_req_h.s40[i];
+            if (sel & 1) {
+                vl = sextract64(vl >= 0 ? (vl + rnd) : (vl - rnd), 0, 40);
+                vh = sextract64(vh >= 0 ? (vh + rnd) : (vh - rnd), 0, 40);
             }
-            if (q_req_l.s40[i] < -0x7fff)
-            {
-                tie->Q[qu].s16[i] = 0x8000;
-            }
-            if (q_req_h.s40[i] > 0x7fff)
-            {
-                tie->Q[qu].s16[i + 4] = 0x7fff;
-            }
-            if (q_req_h.s40[i] < -0x7fff)
-            {
-                tie->Q[qu].s16[i + 4] = 0x8000;
-            }
+            vl = s3_asr_zero_i64(vl, shift, 40);
+            vh = s3_asr_zero_i64(vh, shift, 40);
+            q_req_l.s40[i] = vl;
+            q_req_h.s40[i] = vh;
+            tie->Q[qu].s16[i] = (int16_t)s3_clamp_i64(vl, INT16_MIN,
+                                                      INT16_MAX);
+            tie->Q[qu].s16[i + 4] = (int16_t)s3_clamp_i64(vh, INT16_MIN,
+                                                          INT16_MAX);
         }
         save_qacc40(&q_req_l, tie->ACCQ[0].u8);
         save_qacc40(&q_req_h, tie->ACCQ[1].u8);
@@ -2225,38 +2192,30 @@ static void translate_srcmb_qacc_s3(DisasContext *dc, const OpcodeArg arg[], con
 
 }
 
-void HELPER(vrelu_s3)(CPUXtensaState *env, uint32_t qs, uint32_t ax, uint32_t ay, uint32_t op_type)
+void HELPER(vrelu_s3)(CPUXtensaState *env, uint32_t qs, uint32_t ax,
+                      uint32_t ay, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int32_t* pax = (int32_t*)&ax;
-    if (vmul_s8 == op_type)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            if (tie->Q[qs].s8[i] <= 0)
-            {
-                int16_t m_result = ((int16_t)tie->Q[qs].s8[i]*(int16_t)(*pax))>>ay;
-                tie->Q[qs].s8[i] = (int8_t)m_result;
-            } else
-            {
-                tie->Q[qs].s8[i] = tie->Q[qs].s8[i];
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+
+    if (vmul_s8 == op_type) {
+        int32_t coeff = (int8_t)ax;
+        uint32_t shift = ay & 0x1f;
+        for (int i = 0; i < 16; i++) {
+            if (tie->Q[qs].s8[i] <= 0) {
+                int32_t prod = (int32_t)tie->Q[qs].s8[i] * coeff;
+                tie->Q[qs].s8[i] = (int8_t)s3_asr_zero_i32(prod, shift, 16);
             }
         }
-    } else if (vmul_s16 == op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            if (tie->Q[qs].s16[i] <= 0)
-            {
-                int32_t m_result = ((int32_t)tie->Q[qs].s16[i]*(*pax))>>ay;
-                tie->Q[qs].s16[i] = (int16_t)m_result;
-            } else
-            {
-                tie->Q[qs].s16[i] = tie->Q[qs].s16[i];
+    } else if (vmul_s16 == op_type) {
+        int32_t coeff = (int16_t)ax;
+        uint32_t shift = ay & 0x3f;
+        for (int i = 0; i < 8; i++) {
+            if (tie->Q[qs].s16[i] <= 0) {
+                int32_t prod = (int32_t)tie->Q[qs].s16[i] * coeff;
+                tie->Q[qs].s16[i] = (int16_t)s3_asr_zero_i32(prod, shift, 32);
             }
         }
     }
-
 }
 
 static void translate_vrelu_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -2271,32 +2230,30 @@ static void translate_vrelu_s3(DisasContext *dc, const OpcodeArg arg[], const ui
 
 }
 
-void HELPER(vprelu_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx, uint32_t qy, uint32_t ay, uint32_t op_type)
+void HELPER(vprelu_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
+                       uint32_t qy, uint32_t ay, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    if (vmul_s8 == op_type)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            if (tie->Q[qx].s8[i] <= 0)
-            {
-                int16_t m_result = ((int16_t)tie->Q[qx].s8[i]*(int16_t)tie->Q[qy].s8[i])>>ay;
-                tie->Q[qz].s8[i] = (int8_t)m_result;
-            } else
-            {
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+
+    if (vmul_s8 == op_type) {
+        uint32_t shift = ay & 0x1f;
+        for (int i = 0; i < 16; i++) {
+            if (tie->Q[qx].s8[i] <= 0) {
+                int32_t prod = (int32_t)tie->Q[qx].s8[i] *
+                               (int32_t)tie->Q[qy].s8[i];
+                tie->Q[qz].s8[i] = (int8_t)s3_asr_zero_i32(prod, shift, 16);
+            } else {
                 tie->Q[qz].s8[i] = tie->Q[qx].s8[i];
             }
         }
-    } else if (vmul_s16 == op_type)
-    {
-        for (int i = 0; i < 8; i++)
-        {
-            if (tie->Q[qx].s16[i] <= 0)
-            {
-                int32_t m_result = ((int32_t)tie->Q[qx].s16[i]*(int32_t)tie->Q[qy].s16[i])>>ay;
-                tie->Q[qz].s16[i] = (int16_t)m_result;
-            } else
-            {
+    } else if (vmul_s16 == op_type) {
+        uint32_t shift = ay & 0x3f;
+        for (int i = 0; i < 8; i++) {
+            if (tie->Q[qx].s16[i] <= 0) {
+                int32_t prod = (int32_t)tie->Q[qx].s16[i] *
+                               (int32_t)tie->Q[qy].s16[i];
+                tie->Q[qz].s16[i] = (int16_t)s3_asr_zero_i32(prod, shift, 32);
+            } else {
                 tie->Q[qz].s16[i] = tie->Q[qx].s16[i];
             }
         }
@@ -2803,22 +2760,26 @@ static void translate_srcq_128_st_s3(DisasContext *dc, const OpcodeArg arg[], co
     tcg_gen_addi_i32(arg[2].out, arg[2].in, 16);
 }
 
-void HELPER(vsx32_s3)(CPUXtensaState *env, uint32_t qa, uint32_t qs, uint32_t sar, uint32_t op_type)
+void HELPER(vsx32_s3)(CPUXtensaState *env, uint32_t qa, uint32_t qs,
+                      uint32_t sar, uint32_t op_type)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    if (bw_shift_right == op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            tie->Q[qa].s32[i] = tie->Q[qs].s32[i] >> sar;
-        }        
-    }    
-    if (bw_shift_left == op_type)
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            tie->Q[qa].s32[i] = tie->Q[qs].s32[i] << sar;
-        }                
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+    uint32_t shift = sar & 0x3f;
+
+    if (bw_shift_right == op_type) {
+        for (int i = 0; i < 4; i++) {
+            tie->Q[qa].s32[i] = s3_asr_zero_i32(tie->Q[qs].s32[i], shift, 32);
+        }
+    } else if (bw_shift_left == op_type) {
+        for (int i = 0; i < 4; i++) {
+            if (shift < 32) {
+                tie->Q[qa].u32[i] = tie->Q[qs].u32[i] << shift;
+            } else {
+                /* For SAR >= 32, saturate by sign bit (including 0). */
+                tie->Q[qa].s32[i] = tie->Q[qs].s32[i] < 0 ? INT32_MIN :
+                                                            INT32_MAX;
+            }
+        }
     }
 }
 
@@ -2828,14 +2789,7 @@ static void translate_vsx32_s3(DisasContext *dc, const OpcodeArg arg[], const ui
     TCGv_i32 qs = tcg_constant_i32((uint32_t)arg[1].imm);
     TCGv_i32 op_type = tcg_constant_i32((uint32_t)par[0]);
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_vsx32_s3(tcg_env, qa, qs, dc->sar_m32, op_type);
-    }
-    else
-    {
-        gen_helper_vsx32_s3(tcg_env, qa, qs, cpu_SR[SAR], op_type);
-    }
+    gen_helper_vsx32_s3(tcg_env, qa, qs, cpu_SR[SAR], op_type);
 
     tcg_temp_free_i32(qa);
     tcg_temp_free_i32(qs);
@@ -2909,33 +2863,38 @@ static void translate_src_q_s3(DisasContext *dc, const OpcodeArg arg[], const ui
     }
 }
 
-uint64_t HELPER(r2bf_st_low_s3)(CPUXtensaState *env, uint32_t qa0, uint32_t qx, uint32_t qy, uint32_t sar4)
+uint64_t HELPER(r2bf_st_low_s3)(CPUXtensaState *env, uint32_t qa0,
+                                uint32_t qx, uint32_t qy, uint32_t sar4)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int16_t* ptr_result = (int16_t*)&result;
-    for (int i = 0; i < 8; i++)
-    {
-        tie->Q[qa0].s16[i] = tie->Q[qx].s16[i] - tie->Q[qy].s16[i];
-    }
-    for (int i=0; i< 4 ; i++)
-    {
-        int32_t temp = (tie->Q[qx].s16[i] + tie->Q[qy].s16[i]) >> sar4;
-        ptr_result[i] = temp; 
+    int16_t *ptr_result = (int16_t *)&result;
+    uint32_t shift = sar4 & 3;
+
+    for (int i = 0; i < 4; i++) {
+        int16_t sum = (int16_t)((uint16_t)tie->Q[qx].s16[i] +
+                                (uint16_t)tie->Q[qy].s16[i]);
+        ptr_result[i] = sum >> shift;
     }
     return result;
 }
 
-uint64_t HELPER(r2bf_st_high_s3)(CPUXtensaState *env, uint32_t qa0, uint32_t qx, uint32_t qy, uint32_t sar4)
+uint64_t HELPER(r2bf_st_high_s3)(CPUXtensaState *env, uint32_t qa0,
+                                 uint32_t qx, uint32_t qy, uint32_t sar4)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int16_t* ptr_result = (int16_t*)&result;
+    int16_t *ptr_result = (int16_t *)&result;
+    uint32_t shift = sar4 & 3;
 
-    for (int i=0; i< 4 ; i++)
-    {
-        int32_t temp = (tie->Q[qx].s16[i + 4] + tie->Q[qy].s16[i + 4]) >> sar4;
-        ptr_result[i] = temp; 
+    for (int i = 0; i < 4; i++) {
+        int16_t sum = (int16_t)((uint16_t)tie->Q[qx].s16[i + 4] +
+                                (uint16_t)tie->Q[qy].s16[i + 4]);
+        ptr_result[i] = sum >> shift;
+    }
+    for (int i = 0; i < 8; i++) {
+        tie->Q[qa0].s16[i] = (int16_t)((uint16_t)tie->Q[qx].s16[i] -
+                                       (uint16_t)tie->Q[qy].s16[i]);
     }
     return result;
 }
@@ -3073,64 +3032,24 @@ static void translate_r2bf_s3(DisasContext *dc, const OpcodeArg arg[], const uin
     tcg_temp_free_i32(sel2);
 }
 
-void HELPER(fft_cmul_ld_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx, uint32_t qy, uint32_t sel8, uint32_t sar)
+void HELPER(fft_cmul_ld_s3)(CPUXtensaState *env, uint32_t qz, uint32_t qx,
+                            uint32_t qy, uint32_t sel8, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int64_t temp; 
-    if (0 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[0]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[1]);
-        tie->Q[qz].s16[0] = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[0]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[1]);
-        tie->Q[qz].s16[1] = temp >> sar;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+    int pair = (sel8 >> 1) * 2;
+    bool sub_re = (sel8 & 1) != 0;
+    int16_t x0, x1, y0, y1;
+
+    if (sel8 > 5) {
+        return;
     }
-    if (1 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[0]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[1]);
-        tie->Q[qz].s16[0] = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[0]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[1]);
-        tie->Q[qz].s16[1] = temp >> sar;
-    }
-    if (2 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[2]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[3]);
-        tie->Q[qz].s16[2] = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[2]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[3]);
-        tie->Q[qz].s16[3] = temp >> sar;
-    }
-    if (3 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[2]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[3]);
-        tie->Q[qz].s16[2] = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[2]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[3]);
-        tie->Q[qz].s16[3] = temp >> sar;
-    }
-    if (4 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[4]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[5]);
-        tie->Q[qz].s16[4] = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[4]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[5]);
-        tie->Q[qz].s16[5] = temp >> sar;
-    }
-    if (5 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[4]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[5]);
-        tie->Q[qz].s16[4] = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[4]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[5]);
-        tie->Q[qz].s16[5] = temp >> sar;
-    }
+
+    x0 = tie->Q[qx].s16[pair];
+    x1 = tie->Q[qx].s16[pair + 1];
+    y0 = tie->Q[qy].s16[pair];
+    y1 = tie->Q[qy].s16[pair + 1];
+    tie->Q[qz].s16[pair] = s3_fft_prod_shift(x0, y0, x1, y1, sub_re, sar);
+    tie->Q[qz].s16[pair + 1] = s3_fft_prod_shift(x1, y0, x0, y1, !sub_re, sar);
 }
 
 static void translate_fft_cmul_ld_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -3140,13 +3059,7 @@ static void translate_fft_cmul_ld_s3(DisasContext *dc, const OpcodeArg arg[], co
     TCGv_i32 qy = tcg_constant_i32((uint32_t)arg[5].imm);
     TCGv_i32 sel8 = tcg_constant_i32((uint32_t)arg[6].imm);
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_fft_cmul_ld_s3(tcg_env, qz, qx, qy, sel8, dc->sar_m32);
-    } else 
-    {
-        gen_helper_fft_cmul_ld_s3(tcg_env, qz, qx, qy, sel8, cpu_SR[SAR]);
-    }
+    gen_helper_fft_cmul_ld_s3(tcg_env, qz, qx, qy, sel8, cpu_SR[SAR]);
 
     tcg_temp_free_i32(qz);
     tcg_temp_free_i32(qx);
@@ -3160,134 +3073,65 @@ static void translate_fft_cmul_ld_s3(DisasContext *dc, const OpcodeArg arg[], co
 }
 
 // EE.FFT.CMUL.S16.ST.XP	qx, qy, qv, as, ad, sel8, upd4, sar4, 
-uint64_t HELPER(fft_cmul_st_low_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy, uint32_t qv, uint32_t sel8, uint32_t upd4, uint32_t sar4, uint32_t sar)
+uint64_t HELPER(fft_cmul_st_low_s3)(CPUXtensaState *env, uint32_t qx,
+                                    uint32_t qy, uint32_t qv, uint32_t sel8,
+                                    uint32_t upd4, uint32_t sar4, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int16_t* prt_result = (int16_t*)&result;
-    if (0 == upd4)
-    {
+    int16_t *prt_result = (int16_t *)&result;
+    uint32_t shift4 = sar4 & 3;
+
+    if (upd4 == 0) {
         prt_result[0] = tie->Q[qv].s16[0];
         prt_result[1] = tie->Q[qv].s16[1];
         prt_result[2] = tie->Q[qv].s16[2];
         prt_result[3] = tie->Q[qv].s16[3];
-    }
-    if (1 == upd4)
-    {
-        prt_result[0] = tie->Q[qx].s16[0]>>sar4;
-        prt_result[1] = tie->Q[qx].s16[1]>>sar4;
-        prt_result[2] = tie->Q[qx].s16[2]>>sar4;
-        prt_result[3] = tie->Q[qx].s16[3]>>sar4;
-    }
-    if (2 == upd4)
-    {
-        prt_result[0] = tie->Q[qx].s16[0]>>sar4;
-        prt_result[1] = tie->Q[qx].s16[1]>>sar4;
+    } else if (upd4 == 1) {
+        prt_result[0] = tie->Q[qx].s16[0] >> shift4;
+        prt_result[1] = tie->Q[qx].s16[1] >> shift4;
+        prt_result[2] = tie->Q[qx].s16[2] >> shift4;
+        prt_result[3] = tie->Q[qx].s16[3] >> shift4;
+    } else if (upd4 == 2) {
+        prt_result[0] = tie->Q[qx].s16[0] >> shift4;
+        prt_result[1] = tie->Q[qx].s16[1] >> shift4;
         prt_result[2] = tie->Q[qv].s16[4];
         prt_result[3] = tie->Q[qv].s16[5];
     }
     return result;
 }
 
-uint64_t HELPER(fft_cmul_st_high_s3)(CPUXtensaState *env, uint32_t qx, uint32_t qy, uint32_t qv, uint32_t sel8, uint32_t upd4, uint32_t sar4, uint32_t sar)
+uint64_t HELPER(fft_cmul_st_high_s3)(CPUXtensaState *env, uint32_t qx,
+                                     uint32_t qy, uint32_t qv, uint32_t sel8,
+                                     uint32_t upd4, uint32_t sar4,
+                                     uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int16_t* prt_result = (int16_t*)&result;
-    int16_t  temp0 = 0;
-    int16_t  temp1 = 0;
-    int64_t  temp = 0;
+    int16_t *prt_result = (int16_t *)&result;
+    int16_t temp0 = 0;
+    int16_t temp1 = 0;
+    uint32_t shift4 = sar4 & 3;
 
-    if (0 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[0]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[1]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[0]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[1]);
-        temp1 = temp >> sar;
+    if (sel8 <= 7) {
+        int pair = (sel8 >> 1) * 2;
+        bool sub_re = (sel8 & 1) != 0;
+        int16_t x0 = tie->Q[qx].s16[pair];
+        int16_t x1 = tie->Q[qx].s16[pair + 1];
+        int16_t y0 = tie->Q[qy].s16[pair];
+        int16_t y1 = tie->Q[qy].s16[pair + 1];
+        temp0 = s3_fft_prod_shift(x0, y0, x1, y1, sub_re, sar);
+        temp1 = s3_fft_prod_shift(x1, y0, x0, y1, !sub_re, sar);
     }
-    if (1 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[0]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[1]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[1])*((int32_t)tie->Q[qy].s16[0]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[0])*((int32_t)tie->Q[qy].s16[1]);
-        temp1 = temp >> sar;
-    }
-    if (2 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[2]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[3]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[2]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[3]);
-        temp1 = temp >> sar;
-    }
-    if (3 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[2]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[3]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[3])*((int32_t)tie->Q[qy].s16[2]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[2])*((int32_t)tie->Q[qy].s16[3]);
-        temp1 = temp >> sar;
-    }
-    if (4 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[4]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[5]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[4]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[5]);
-        temp1 = temp >> sar;
-    }
-    if (5 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[4]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[5]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[5])*((int32_t)tie->Q[qy].s16[4]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[4])*((int32_t)tie->Q[qy].s16[5]);
-        temp1 = temp >> sar;
-    }
-    if (6 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[6])*((int32_t)tie->Q[qy].s16[6]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[7])*((int32_t)tie->Q[qy].s16[7]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[7])*((int32_t)tie->Q[qy].s16[6]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[6])*((int32_t)tie->Q[qy].s16[7]);
-        temp1 = temp >> sar;
-    }
-    if (7 == sel8)
-    {
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[6])*((int32_t)tie->Q[qy].s16[6]);
-        temp -= (int64_t)((int32_t)tie->Q[qx].s16[7])*((int32_t)tie->Q[qy].s16[7]);
-        temp0 = temp >> sar;
-        temp = (int64_t)((int32_t)tie->Q[qx].s16[7])*((int32_t)tie->Q[qy].s16[6]);
-        temp += (int64_t)((int32_t)tie->Q[qx].s16[6])*((int32_t)tie->Q[qy].s16[7]);
-        temp1 = temp >> sar;
-    }
-    if (0 == upd4)
-    {
+
+    if (upd4 == 0 || upd4 == 1) {
         prt_result[0] = tie->Q[qv].s16[4];
         prt_result[1] = tie->Q[qv].s16[5];
         prt_result[2] = temp0;
         prt_result[3] = temp1;
-    }
-    if (1 == upd4)
-    {
-        prt_result[0] = tie->Q[qv].s16[4];
-        prt_result[1] = tie->Q[qv].s16[5];
-        prt_result[2] = temp0;
-        prt_result[3] = temp1;
-    }
-    if (2 == upd4)
-    {
-        prt_result[0] = tie->Q[qx].s16[2]>>sar4;
-        prt_result[1] = tie->Q[qx].s16[3]>>sar4;
+    } else if (upd4 == 2) {
+        prt_result[0] = tie->Q[qx].s16[2] >> shift4;
+        prt_result[1] = tie->Q[qx].s16[3] >> shift4;
         prt_result[2] = temp0;
         prt_result[3] = temp1;
     }
@@ -3321,24 +3165,14 @@ static void translate_fft_cmul_st_s3(DisasContext *dc, const OpcodeArg arg[], co
     TCGv_i64 data_low = tcg_temp_new_i64();
     TCGv_i64 data_high = tcg_temp_new_i64();
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_fft_cmul_st_low_s3(data_low, tcg_env, qx, qy, qv, sel8, upd4, sar4, dc->sar_m32);
-    } else 
-    {
-        gen_helper_fft_cmul_st_low_s3(data_low, tcg_env, qx, qy, qv, sel8, upd4, sar4, cpu_SR[SAR]);
-    }
+    gen_helper_fft_cmul_st_low_s3(data_low, tcg_env, qx, qy, qv, sel8, upd4,
+                                  sar4, cpu_SR[SAR]);
 
     mop = gen_load_store_alignment(dc, MO_64 | MO_TE, addr_low);
     tcg_gen_qemu_st_i64(data_low, addr_low, dc->cring, mop);
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_fft_cmul_st_high_s3(data_high, tcg_env, qx, qy, qv, sel8, upd4, sar4, dc->sar_m32);
-    } else 
-    {
-        gen_helper_fft_cmul_st_high_s3(data_high, tcg_env, qx, qy, qv, sel8, upd4, sar4, cpu_SR[SAR]);
-    }
+    gen_helper_fft_cmul_st_high_s3(data_high, tcg_env, qx, qy, qv, sel8, upd4,
+                                   sar4, cpu_SR[SAR]);
 
     mop = gen_load_store_alignment(dc, MO_64 | MO_TE, addr_high);
     tcg_gen_qemu_st_i64(data_high, addr_high, dc->cring, mop);
@@ -3401,36 +3235,43 @@ static void translate_bitrev_s3(DisasContext *dc, const OpcodeArg arg[], const u
     tcg_gen_addi_i32(arg[1].out, arg[1].in, 8);
 }
 
-void HELPER(fft_ams_s16)(CPUXtensaState *env, uint32_t qz, uint32_t qz1, uint32_t qx, uint32_t qy, uint32_t qm, uint32_t sel2, uint32_t sar)
+static void s3_fft_ams_pair(CPUXtensaEsp32s3State *tie, uint32_t qz,
+                            uint32_t qz1, uint32_t qx, uint32_t qy,
+                            uint32_t qm, int lane, uint32_t sel2, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int16_t temp0 = tie->Q[qx].s16[2] + tie->Q[qy].s16[2];
-    int16_t temp1 = tie->Q[qx].s16[3] - tie->Q[qy].s16[3];
+    int16_t x0 = tie->Q[qx].s16[lane];
+    int16_t x1 = tie->Q[qx].s16[lane + 1];
+    int16_t y0 = tie->Q[qy].s16[lane];
+    int16_t y1 = tie->Q[qy].s16[lane + 1];
+    int16_t m0 = tie->Q[qm].s16[lane];
+    int16_t m1 = tie->Q[qm].s16[lane + 1];
+    int16_t temp0 = (int16_t)((uint16_t)x0 + (uint16_t)y0);
+    int16_t temp1 = (int16_t)((uint16_t)x1 - (uint16_t)y1);
+    int16_t diff0 = (int16_t)((uint16_t)x0 - (uint16_t)y0);
+    int16_t sum1 = (int16_t)((uint16_t)x1 + (uint16_t)y1);
     int16_t temp2 = 0;
     int16_t temp3 = 0;
-    if (0 == sel2)
-    {
-        int64_t temp = (int64_t)((int32_t)(tie->Q[qx].s16[2] - tie->Q[qy].s16[2])*(int32_t)tie->Q[qm].s16[2]);
-        temp -= (int64_t)((int32_t)(tie->Q[qx].s16[3] + tie->Q[qy].s16[3])*(int32_t)tie->Q[qm].s16[3]);
-        temp2 = temp >> sar;
-        temp = (int64_t)((int32_t)(tie->Q[qx].s16[2] - tie->Q[qy].s16[2])*(int32_t)tie->Q[qm].s16[3]);
-        temp += (int64_t)((int32_t)(tie->Q[qx].s16[3] + tie->Q[qy].s16[3])*(int32_t)tie->Q[qm].s16[2]);
-        temp3 = temp >> sar;
-    }
-    if (1 == sel2)
-    {
-        int64_t temp = (int64_t)((int32_t)(tie->Q[qx].s16[3] + tie->Q[qy].s16[3])*(int32_t)tie->Q[qm].s16[3]);
-        temp += (int64_t)((int32_t)(tie->Q[qx].s16[2] - tie->Q[qy].s16[2])*(int32_t)tie->Q[qm].s16[2]);
-        temp2 = temp >> sar;
-        temp = (int64_t)((int32_t)(tie->Q[qx].s16[3] + tie->Q[qy].s16[3])*(int32_t)tie->Q[qm].s16[2]);
-        temp -= (int64_t)((int32_t)(tie->Q[qx].s16[2] - tie->Q[qy].s16[2])*(int32_t)tie->Q[qm].s16[3]);
-        temp3 = temp >> sar;
-    }
-    tie->Q[qz].s16[2] = temp0 + temp2;
-    tie->Q[qz].s16[3] = temp1 + temp3;
-    tie->Q[qz1].s16[2] = temp0 - temp2;
-    tie->Q[qz1].s16[3] = temp3 - temp1;
 
+    if (sel2 == 0) {
+        temp2 = s3_fft_prod_shift(diff0, m0, sum1, m1, true, sar);
+        temp3 = s3_fft_prod_shift(diff0, m1, sum1, m0, false, sar);
+    } else if (sel2 == 1) {
+        temp2 = s3_fft_prod_shift(sum1, m1, diff0, m0, false, sar);
+        temp3 = s3_fft_prod_shift(sum1, m0, diff0, m1, true, sar);
+    }
+    tie->Q[qz].s16[lane] = (int16_t)((uint16_t)temp0 + (uint16_t)temp2);
+    tie->Q[qz].s16[lane + 1] = (int16_t)((uint16_t)temp1 + (uint16_t)temp3);
+    tie->Q[qz1].s16[lane] = (int16_t)((uint16_t)temp0 - (uint16_t)temp2);
+    tie->Q[qz1].s16[lane + 1] = (int16_t)((uint16_t)temp3 - (uint16_t)temp1);
+}
+
+void HELPER(fft_ams_s16)(CPUXtensaState *env, uint32_t qz, uint32_t qz1,
+                         uint32_t qx, uint32_t qy, uint32_t qm,
+                         uint32_t sel2, uint32_t sar)
+{
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+
+    s3_fft_ams_pair(tie, qz, qz1, qx, qy, qm, 2, sel2, sar);
 }
 
 static void translate_fft_ams_s16_ld_incp(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
@@ -3442,13 +3283,7 @@ static void translate_fft_ams_s16_ld_incp(DisasContext *dc, const OpcodeArg arg[
     TCGv_i32 qm = tcg_constant_i32((uint32_t)arg[6].imm);
     TCGv_i32 sel2 = tcg_constant_i32((uint32_t)arg[7].imm);
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_fft_ams_s16(tcg_env, qz, qz1, qx, qy, qm, sel2, dc->sar_m32);
-    } else 
-    {
-        gen_helper_fft_ams_s16(tcg_env, qz, qz1, qx, qy, qm, sel2, cpu_SR[SAR]);
-    }
+    gen_helper_fft_ams_s16(tcg_env, qz, qz1, qx, qy, qm, sel2, cpu_SR[SAR]);
 
 
     tcg_temp_free_i32(qz);
@@ -3480,42 +3315,37 @@ uint64_t HELPER(fft_ams_st_0_s16_low)(CPUXtensaState *env, uint32_t qv, uint32_t
     return result;
 }
 
-uint64_t HELPER(fft_ams_st_0_s16_high)(CPUXtensaState *env, uint32_t qv, uint32_t qz1, uint32_t as0, uint32_t qx, uint32_t qy, uint32_t qm, uint32_t sar)
+uint64_t HELPER(fft_ams_st_0_s16_high)(CPUXtensaState *env, uint32_t qv,
+                                       uint32_t qz1, uint32_t as0, uint32_t qx,
+                                       uint32_t qy, uint32_t qm, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int16_t* ptr_result = (int16_t*)&result;
+    int16_t *ptr_result = (int16_t *)&result;
 
     ptr_result[0] = tie->Q[qv].s16[2] >> 1;
     ptr_result[1] = tie->Q[qv].s16[3] >> 1;
     ptr_result[2] = tie->Q[qv].s16[4] >> 1;
     ptr_result[3] = tie->Q[qv].s16[5] >> 1;
 
-    int16_t temp0 = tie->Q[qx].s16[6] + tie->Q[qy].s16[6];
-    int16_t temp1 = tie->Q[qx].s16[7] - tie->Q[qy].s16[7];
+    int16_t x6 = tie->Q[qx].s16[6];
+    int16_t x7 = tie->Q[qx].s16[7];
+    int16_t y6 = tie->Q[qy].s16[6];
+    int16_t y7 = tie->Q[qy].s16[7];
+    int16_t m6 = tie->Q[qm].s16[6];
+    int16_t m7 = tie->Q[qm].s16[7];
+    int16_t temp0 = (int16_t)((uint16_t)x6 + (uint16_t)y6);
+    int16_t temp1 = (int16_t)((uint16_t)x7 - (uint16_t)y7);
+    int16_t diff6 = (int16_t)((uint16_t)x6 - (uint16_t)y6);
+    int16_t sum7 = (int16_t)((uint16_t)x7 + (uint16_t)y7);
+    int16_t temp2 = s3_fft_prod_shift(diff6, m6, sum7, m7, true, sar);
+    int16_t temp3 = s3_fft_prod_shift(diff6, m7, sum7, m6, false, sar);
 
-    int16_t temp2 = 0;
-    int16_t temp3 = 0;
-    int16_t temp4 = 0;
-    int16_t temp5 = 0;
-    int64_t temp;
+    tie->Q[qz1].s16[6] = (int16_t)((uint16_t)temp0 - (uint16_t)temp2);
+    tie->Q[qz1].s16[7] = (int16_t)((uint16_t)temp3 - (uint16_t)temp1);
 
-    temp = (int64_t)((int32_t)(tie->Q[qx].s16[6] - tie->Q[qy].s16[6])*(int32_t)tie->Q[qm].s16[6]);
-    temp -= (int64_t)((int32_t)(tie->Q[qx].s16[7] + tie->Q[qy].s16[7])*(int32_t)tie->Q[qm].s16[7]);
-    temp2 = temp >> sar;
-
-    temp = (int64_t)((int32_t)(tie->Q[qx].s16[6] - tie->Q[qy].s16[6])*(int32_t)tie->Q[qm].s16[7]);
-    temp += (int64_t)((int32_t)(tie->Q[qx].s16[7] + tie->Q[qy].s16[7])*(int32_t)tie->Q[qm].s16[6]);
-    temp3 = temp >> sar;
-
-    temp4 = temp1  + temp3;
-    temp5 = temp0  + temp2;
-
-    tie->Q[qz1].s16[6] = temp0 - temp2;
-    tie->Q[qz1].s16[7] = temp3 - temp1;
-
-    tie->temp_asm[1] = temp4;
-    tie->temp_asm[0] = temp5;
+    tie->temp_asm[0] = (int16_t)((uint16_t)temp0 + (uint16_t)temp2);
+    tie->temp_asm[1] = (int16_t)((uint16_t)temp1 + (uint16_t)temp3);
     return result;
 }
 
@@ -3535,42 +3365,37 @@ uint64_t HELPER(fft_ams_st_1_s16_low)(CPUXtensaState *env, uint32_t qv, uint32_t
     return result;
 }
 
-uint64_t HELPER(fft_ams_st_1_s16_high)(CPUXtensaState *env, uint32_t qv, uint32_t qz1, uint32_t as0, uint32_t qx, uint32_t qy, uint32_t qm, uint32_t sar)
+uint64_t HELPER(fft_ams_st_1_s16_high)(CPUXtensaState *env, uint32_t qv,
+                                       uint32_t qz1, uint32_t as0, uint32_t qx,
+                                       uint32_t qy, uint32_t qm, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
     uint64_t result = 0;
-    int16_t* ptr_result = (int16_t*)&result;
+    int16_t *ptr_result = (int16_t *)&result;
 
     ptr_result[0] = tie->Q[qv].s16[2];
     ptr_result[1] = tie->Q[qv].s16[3];
     ptr_result[2] = tie->Q[qv].s16[4];
     ptr_result[3] = tie->Q[qv].s16[5];
 
-    int16_t temp0 = tie->Q[qx].s16[6] + tie->Q[qy].s16[6];
-    int16_t temp1 = tie->Q[qx].s16[7] - tie->Q[qy].s16[7];
+    int16_t x6 = tie->Q[qx].s16[6];
+    int16_t x7 = tie->Q[qx].s16[7];
+    int16_t y6 = tie->Q[qy].s16[6];
+    int16_t y7 = tie->Q[qy].s16[7];
+    int16_t m6 = tie->Q[qm].s16[6];
+    int16_t m7 = tie->Q[qm].s16[7];
+    int16_t temp0 = (int16_t)((uint16_t)x6 + (uint16_t)y6);
+    int16_t temp1 = (int16_t)((uint16_t)x7 - (uint16_t)y7);
+    int16_t diff6 = (int16_t)((uint16_t)x6 - (uint16_t)y6);
+    int16_t sum7 = (int16_t)((uint16_t)x7 + (uint16_t)y7);
+    int16_t temp2 = s3_fft_prod_shift(sum7, m7, diff6, m6, false, sar);
+    int16_t temp3 = s3_fft_prod_shift(sum7, m6, diff6, m7, true, sar);
 
-    int16_t temp2 = 0;
-    int16_t temp3 = 0;
-    int16_t temp4 = 0;
-    int16_t temp5 = 0;
-    int64_t temp;
+    tie->Q[qz1].s16[6] = (int16_t)((uint16_t)temp0 - (uint16_t)temp2);
+    tie->Q[qz1].s16[7] = (int16_t)((uint16_t)temp3 - (uint16_t)temp1);
 
-    temp = (int64_t)((int32_t)(tie->Q[qx].s16[7] + tie->Q[qy].s16[7])*(int32_t)tie->Q[qm].s16[7]);
-    temp += (int64_t)((int32_t)(tie->Q[qx].s16[6] - tie->Q[qy].s16[6])*(int32_t)tie->Q[qm].s16[6]);
-    temp2 = temp >> sar;
-
-    temp = (int64_t)((int32_t)(tie->Q[qx].s16[7] + tie->Q[qy].s16[7])*(int32_t)tie->Q[qm].s16[6]);
-    temp -= (int64_t)((int32_t)(tie->Q[qx].s16[6] - tie->Q[qy].s16[6])*(int32_t)tie->Q[qm].s16[7]);
-    temp3 = temp >> sar;
-
-    temp4 = temp1  + temp3;
-    temp5 = temp0  + temp2;
-
-    tie->Q[qz1].s16[6] = temp0 - temp2;
-    tie->Q[qz1].s16[7] = temp3 - temp1;
-
-    tie->temp_asm[1] = temp4;
-    tie->temp_asm[0] = temp5;
+    tie->temp_asm[0] = (int16_t)((uint16_t)temp0 + (uint16_t)temp2);
+    tie->temp_asm[1] = (int16_t)((uint16_t)temp1 + (uint16_t)temp3);
 
     return result;
 }
@@ -3594,28 +3419,16 @@ static void translate_fft_ams_s16_st_incp(DisasContext *dc, const OpcodeArg arg[
     TCGv_i64 data_low = tcg_temp_new_i64();
     TCGv_i64 data_high = tcg_temp_new_i64();
 
-    if ((uint32_t)arg[7].imm == 0)
-    {
-        if (dc->sar_m32_5bit)
-        {
-            gen_helper_fft_ams_st_0_s16_low(data_low, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, dc->sar_m32);
-            gen_helper_fft_ams_st_0_s16_high(data_high, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, dc->sar_m32);
-        } else 
-        {
-            gen_helper_fft_ams_st_0_s16_low(data_low, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, cpu_SR[SAR]);
-            gen_helper_fft_ams_st_0_s16_high(data_high, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, cpu_SR[SAR]);
-        }
-    } else 
-    {
-        if (dc->sar_m32_5bit)
-        {
-            gen_helper_fft_ams_st_1_s16_low(data_low, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, dc->sar_m32);
-            gen_helper_fft_ams_st_1_s16_high(data_high, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, dc->sar_m32);
-        } else 
-        {
-            gen_helper_fft_ams_st_1_s16_low(data_low, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, cpu_SR[SAR]);
-            gen_helper_fft_ams_st_1_s16_high(data_high, tcg_env, qv, qz1, arg[2].in, qx, qy, qm, cpu_SR[SAR]);
-        }
+    if ((uint32_t)arg[7].imm == 0) {
+        gen_helper_fft_ams_st_0_s16_low(data_low, tcg_env, qv, qz1,
+                                        arg[2].in, qx, qy, qm, cpu_SR[SAR]);
+        gen_helper_fft_ams_st_0_s16_high(data_high, tcg_env, qv, qz1,
+                                         arg[2].in, qx, qy, qm, cpu_SR[SAR]);
+    } else {
+        gen_helper_fft_ams_st_1_s16_low(data_low, tcg_env, qv, qz1,
+                                        arg[2].in, qx, qy, qm, cpu_SR[SAR]);
+        gen_helper_fft_ams_st_1_s16_high(data_high, tcg_env, qv, qz1,
+                                         arg[2].in, qx, qy, qm, cpu_SR[SAR]);
     }
 
     tcg_temp_free_i32(qv);
@@ -3658,35 +3471,13 @@ static void translate_fft_ams_s16_st_incp(DisasContext *dc, const OpcodeArg arg[
     tcg_gen_addi_i32(arg[3].out, arg[3].in, 16);
 }
 
-void HELPER(fft_ams_s16_uqup)(CPUXtensaState *env, uint32_t qz, uint32_t qz1, uint32_t qx, uint32_t qy, uint32_t qm, uint32_t sel2, uint32_t sar)
+void HELPER(fft_ams_s16_uqup)(CPUXtensaState *env, uint32_t qz, uint32_t qz1,
+                              uint32_t qx, uint32_t qy, uint32_t qm,
+                              uint32_t sel2, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int16_t temp0 = tie->Q[qx].s16[0] + tie->Q[qy].s16[0];
-    int16_t temp1 = tie->Q[qx].s16[1] - tie->Q[qy].s16[1];
-    int16_t temp2 = 0;
-    int16_t temp3 = 0;
-    if (0 == sel2)
-    {
-        int64_t temp = (int64_t)((int32_t)(tie->Q[qx].s16[0] - tie->Q[qy].s16[0])*(int32_t)tie->Q[qm].s16[0]);
-        temp -= (int64_t)((int32_t)(tie->Q[qx].s16[1] + tie->Q[qy].s16[1])*(int32_t)tie->Q[qm].s16[1]);
-        temp2 = temp >> sar;
-        temp = (int64_t)((int32_t)(tie->Q[qx].s16[0] - tie->Q[qy].s16[0])*(int32_t)tie->Q[qm].s16[1]);
-        temp += (int64_t)((int32_t)(tie->Q[qx].s16[1] + tie->Q[qy].s16[1])*(int32_t)tie->Q[qm].s16[0]);
-        temp3 = temp >> sar;
-    }
-    if (1 == sel2)
-    {
-        int64_t temp = (int64_t)((int32_t)(tie->Q[qx].s16[1] + tie->Q[qy].s16[1])*(int32_t)tie->Q[qm].s16[1]);
-        temp += (int64_t)((int32_t)(tie->Q[qx].s16[0] - tie->Q[qy].s16[0])*(int32_t)tie->Q[qm].s16[0]);
-        temp2 = temp >> sar;
-        temp = (int64_t)((int32_t)(tie->Q[qx].s16[1] + tie->Q[qy].s16[1])*(int32_t)tie->Q[qm].s16[0]);
-        temp -= (int64_t)((int32_t)(tie->Q[qx].s16[0] - tie->Q[qy].s16[0])*(int32_t)tie->Q[qm].s16[1]);
-        temp3 = temp >> sar;
-    }
-    tie->Q[qz].s16[0] = temp0 + temp2;
-    tie->Q[qz].s16[1] = temp1 + temp3;
-    tie->Q[qz1].s16[0] = temp0 - temp2;
-    tie->Q[qz1].s16[1] = temp3 - temp1;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+
+    s3_fft_ams_pair(tie, qz, qz1, qx, qy, qm, 0, sel2, sar);
 }
 
 void HELPER(fft_ams_s16_ld_incp_uaup)(CPUXtensaState *env, uint32_t qu, uint64_t data_low, uint64_t data_high)
@@ -3714,13 +3505,8 @@ static void translate_fft_ams_s16_ld_incp_uaup(DisasContext *dc, const OpcodeArg
     TCGv_i32 qm = tcg_constant_i32((uint32_t)arg[6].imm);
     TCGv_i32 sel2 = tcg_constant_i32((uint32_t)arg[7].imm);
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_fft_ams_s16_uqup(tcg_env, qz, qz1, qx, qy, qm, sel2, dc->sar_m32);
-    } else 
-    {
-        gen_helper_fft_ams_s16_uqup(tcg_env, qz, qz1, qx, qy, qm, sel2, cpu_SR[SAR]);
-    }
+    gen_helper_fft_ams_s16_uqup(tcg_env, qz, qz1, qx, qy, qm, sel2,
+                                cpu_SR[SAR]);
 
     tcg_temp_free_i32(qz);
     tcg_temp_free_i32(qz1);
@@ -3765,36 +3551,13 @@ static void translate_fft_ams_s16_ld_incp_uaup(DisasContext *dc, const OpcodeArg
 }
 
 
-void HELPER(fft_ams_s16_decp)(CPUXtensaState *env, uint32_t qz, uint32_t qz1, uint32_t qx, uint32_t qy, uint32_t qm, uint32_t sel2, uint32_t sar)
+void HELPER(fft_ams_s16_decp)(CPUXtensaState *env, uint32_t qz, uint32_t qz1,
+                              uint32_t qx, uint32_t qy, uint32_t qm,
+                              uint32_t sel2, uint32_t sar)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    int16_t temp0 = tie->Q[qx].s16[4] + tie->Q[qy].s16[4];
-    int16_t temp1 = tie->Q[qx].s16[5] - tie->Q[qy].s16[5];
-    int16_t temp2 = 0;
-    int16_t temp3 = 0;
-    if (0 == sel2)
-    {
-        int64_t temp = (int64_t)((int32_t)(tie->Q[qx].s16[4] - tie->Q[qy].s16[4])*(int32_t)tie->Q[qm].s16[4]);
-        temp -= (int64_t)((int32_t)(tie->Q[qx].s16[5] + tie->Q[qy].s16[5])*(int32_t)tie->Q[qm].s16[5]);
-        temp2 = temp >> sar;
-        temp = (int64_t)((int32_t)(tie->Q[qx].s16[4] - tie->Q[qy].s16[4])*(int32_t)tie->Q[qm].s16[5]);
-        temp += (int64_t)((int32_t)(tie->Q[qx].s16[5] + tie->Q[qy].s16[5])*(int32_t)tie->Q[qm].s16[4]);
-        temp3 = temp >> sar;
-    }
-    if (1 == sel2)
-    {
-        int64_t temp = (int64_t)((int32_t)(tie->Q[qx].s16[5] + tie->Q[qy].s16[5])*(int32_t)tie->Q[qm].s16[5]);
-        temp += (int64_t)((int32_t)(tie->Q[qx].s16[4] - tie->Q[qy].s16[4])*(int32_t)tie->Q[qm].s16[4]);
-        temp2 = temp >> sar;
-        temp = (int64_t)((int32_t)(tie->Q[qx].s16[5] + tie->Q[qy].s16[5])*(int32_t)tie->Q[qm].s16[4]);
-        temp -= (int64_t)((int32_t)(tie->Q[qx].s16[4] - tie->Q[qy].s16[4])*(int32_t)tie->Q[qm].s16[5]);
-        temp3 = temp >> sar;
-    }
-    tie->Q[qz].s16[4] = temp0 + temp2;
-    tie->Q[qz].s16[5] = temp1 + temp3;
-    tie->Q[qz1].s16[4] = temp0 - temp2;
-    tie->Q[qz1].s16[5] = temp3 - temp1;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
 
+    s3_fft_ams_pair(tie, qz, qz1, qx, qy, qm, 4, sel2, sar);
 }
 void HELPER(fft_ams_s16_exchange_q)(CPUXtensaState *env, uint32_t qu)
 {
@@ -3817,13 +3580,8 @@ static void translate_fft_ams_s16_ld_decp(DisasContext *dc, const OpcodeArg arg[
     TCGv_i32 qm = tcg_constant_i32((uint32_t)arg[6].imm);
     TCGv_i32 sel2 = tcg_constant_i32((uint32_t)arg[7].imm);
 
-    if (dc->sar_m32_5bit)
-    {
-        gen_helper_fft_ams_s16_decp(tcg_env, qz, qz1, qx, qy, qm, sel2, dc->sar_m32);
-    } else 
-    {
-        gen_helper_fft_ams_s16_decp(tcg_env, qz, qz1, qx, qy, qm, sel2, cpu_SR[SAR]);
-    }
+    gen_helper_fft_ams_s16_decp(tcg_env, qz, qz1, qx, qy, qm, sel2,
+                                cpu_SR[SAR]);
 
     tcg_temp_free_i32(qz);
     tcg_temp_free_i32(qz1);
@@ -3915,23 +3673,28 @@ static void translate_ld_accx_ip_s3(DisasContext *dc, const OpcodeArg arg[], con
     tcg_temp_free_i32(addr);
 }
 
-uint32_t HELPER(srs_accx_s3)(CPUXtensaState *env, uint32_t shift)
+uint32_t HELPER(srs_accx_s3)(CPUXtensaState *env, uint32_t as, uint32_t sel)
 {
-    CPUXtensaEsp32s3State* tie = (CPUXtensaEsp32s3State*)(env->ext);
-    uint32_t result = 0;
-    // tie->ACCX = (tie->ACCX&0x000000ffffffffff) >> shift;
-    tie->ACCX = tie->ACCX >> shift;
-    result = (uint32_t)tie->ACCX;
-    // printf("srs_accx_s3 = %i\n", result);
-    return result;
+    CPUXtensaEsp32s3State *tie = (CPUXtensaEsp32s3State *)(env->ext);
+    uint32_t shift = as & 0x3f;
+    int64_t val = sextract64(tie->ACCX, 0, 40);
+
+    if (sel & 1) {
+        int64_t rnd = (int64_t)((int32_t)as >> 1);
+        val = sextract64(val >= 0 ? (val + rnd) : (val - rnd), 0, 40);
+    }
+    val = s3_asr_zero_i64(val, shift, 40);
+    tie->ACCX = (uint64_t)val & 0x000000ffffffffffULL;
+    return (uint32_t)(int32_t)s3_clamp_i64(val, INT32_MIN, INT32_MAX);
 }
 
-static void translate_srs_accx_s3(DisasContext *dc, const OpcodeArg arg[], const uint32_t par[])
+static void translate_srs_accx_s3(DisasContext *dc, const OpcodeArg arg[],
+                                  const uint32_t par[])
 {
-    TCGv_i32 shift = tcg_temp_new_i32();
-    tcg_gen_andi_i32(shift, arg[1].in, 0x3f);
-    gen_helper_srs_accx_s3(arg[0].out, tcg_env, shift);
-    tcg_temp_free_i32(shift);
+    TCGv_i32 sel = tcg_constant_i32((uint32_t)arg[2].imm);
+
+    gen_helper_srs_accx_s3(arg[0].out, tcg_env, arg[1].in, sel);
+    tcg_temp_free_i32(sel);
 }
 
 
