@@ -9,45 +9,21 @@
  */
 #pragma once
 
-#include "hw/riscv/riscv_hart.h"
-#include "target/riscv/esp_cpu.h"
-#include "hw/hw.h"
-#include "hw/sysbus.h"
+#include "hw/riscv/esp_clic.h"
 
-#define ESP32C61_INT_MATRIX_INPUTS   66
-#define ESP32C61_CPU_INT_COUNT       (ESP_CPU_INT_LINES_MAX)
-#define ESP32C61_CLIC_NUM_INT        48
+#define ESP32C61_INT_MATRIX_INPUTS      66
+#define ESP32C61_CPU_INT_COUNT          ESP_CLIC_CPU_INT_COUNT
+#define ESP32C61_CLIC_NUM_INT           ESP_CLIC_NUM_INT
 
 #define ESP32C61_INT_MATRIX_OUTPUT_NAME "misc.esp32c61.intmatrix.out_irqs"
 
-#define TYPE_ESP32C61_INTMATRIX "misc.esp32c61.intmatrix"
+#define TYPE_ESP32C61_INTMATRIX         "misc.esp32c61.intmatrix"
 #define ESP32C61_INTMATRIX(obj) \
     OBJECT_CHECK(ESP32C61IntMatrixState, (obj), TYPE_ESP32C61_INTMATRIX)
 
-#define ESP32C61_INT_MATRIX_MAP_IO_SIZE  0x800
-#define ESP32C61_CLIC_IO_SIZE           0x2000
+#define ESP32C61_INT_MATRIX_MAP_IO_SIZE ESP_CLIC_DEFAULT_MAP_IO_SIZE
+#define ESP32C61_CLIC_IO_SIZE           ESP_CLIC_DEFAULT_CLIC_IO_SIZE
 
 typedef struct ESP32C61IntMatrixState {
-    SysBusDevice parent_obj;
-
-    MemoryRegion map_iomem;
-    MemoryRegion clic_iomem;
-
-    uint8_t irq_map[ESP32C61_INT_MATRIX_INPUTS];
-
-    uint8_t irq_prio[ESP32C61_CPU_INT_COUNT + 1];
-    uint8_t irq_thres;
-    uint64_t irq_enabled;
-    uint64_t irq_edge_pending;
-
-    uint64_t irq_levels[2];
-
-    uint32_t clic_config;
-    uint32_t clic_ctrl[ESP32C61_CLIC_NUM_INT];
-
-    EspRISCVCPU *cpu;
-    qemu_irq out_irqs[ESP32C61_CPU_INT_COUNT + 1];
+    ESPClicState parent_obj;
 } ESP32C61IntMatrixState;
-
-_Static_assert(sizeof(uint64_t) * 2 * 8 >= ESP32C61_INT_MATRIX_INPUTS,
-               "irq_levels[2] must cover all interrupt sources");
