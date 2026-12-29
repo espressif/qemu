@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -205,3 +206,53 @@ def test_flash_encryption(chip, build_custom_firmware_app, qemu_launcher, tmp_pa
     )
     boot_dut.expect_unity_test_output(timeout=25)
     assert len(boot_dut.testsuite.testcases) == 2
+
+
+def _find_partition_offset(partition_table_bin: Path, label: str) -> int:
+    data = partition_table_bin.read_bytes()
+    for off in range(0, len(data), 32):
+        entry = data[off : off + 32]
+        if len(entry) < 32 or entry[:2] != b"\xaa\x50":
+            continue
+        _magic, _ptype, _subtype, p_offset, _p_size, raw_label, _flags = struct.unpack(
+            "<2sBBII16sI", entry
+        )
+        name = raw_label.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+        if name == label:
+            return p_offset
+    raise AssertionError(f"Partition {label!r} not found in {partition_table_bin}")
+
+
+def test_ota_switch(chip, build_custom_firmware_app, qemu_launcher, tmp_path: Path):
+    fw_factory = build_custom_firmware_app("ota_switch.c")
+    fw_ota = build_custom_firmware_app(
+        "ota_switch.c",
+        extra_config=(
+            "CONFIG_COMPILER_OPTIMIZATION_PERF=n",
+            "CONFIG_COMPILER_OPTIMIZATION_SIZE=y",
+            'CONFIG_APP_PROJECT_VER="ota-v2"',
+        ),
+        variant="ota0",
+    )
+
+    flash_files = fw_factory.flash_files()
+    pt_bin = next(
+        p for p in flash_files.values() if p.name == "partition-table.bin"
+    )
+    ota1_offset = _find_partition_offset(pt_bin, "ota_1")
+
+    segments = list(flash_files.items())
+    segments.append((ota1_offset, fw_ota.app_bin("ota_switch")))
+
+    flash_img = tmp_path / f"{chip.name}_ota_switch.bin"
+    merge_raw_binaries(flash_img, 4 * 1024 * 1024, segments)
+
+    dut = qemu_launcher(
+        chip,
+        image_path=flash_img,
+        use_default_efuse=True,
+        extra_args=("-action", "reboot=reset"),
+    )
+    dut.expect_exact("OTA_SWITCH_REBOOTING", timeout=30)
+    dut.expect_unity_test_output(timeout=30)
+    assert len(dut.testsuite.testcases) == 1
