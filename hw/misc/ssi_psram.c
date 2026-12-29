@@ -84,6 +84,8 @@ typedef enum PsramCMD {
  */
 #define OCT_PSRAM_RD_DUMMY  3
 #define OCT_PSRAM_WR_DUMMY  1
+/* 6 QPI wait cycles after the 24-bit address on FAST_READ_QUAD (0xEB) = 3 bytes */
+#define QUAD_PSRAM_FAST_READ_QUAD_DUMMY 3
 
 #define FAKE_16MB_ID    0x6a
 #define FAKE_32MB_ID    0x8e
@@ -211,7 +213,18 @@ static PsramState psram_quad_write(SsiPsramState *s, uint32_t value)
         case ST_CMD_ADDR1:
             s->addr = (s->addr << 8) | value;
             /* Only 3 bytes (24-bit) addresses on QSPI PSRAM */
-            next_state = ST_PROCESSING;
+            if (s->command == FAST_READ_QUAD) {
+                s->dummy_cycles = QUAD_PSRAM_FAST_READ_QUAD_DUMMY;
+                next_state = ST_DUMMY_CYCLE;
+            } else {
+                next_state = ST_PROCESSING;
+            }
+            break;
+        case ST_DUMMY_CYCLE:
+            s->dummy_cycles--;
+            if (s->dummy_cycles == 0) {
+                next_state = ST_PROCESSING;
+            }
             break;
         case ST_PROCESSING:
             if (psram_is_write_command(s)) {
