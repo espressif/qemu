@@ -1,4 +1,4 @@
-"""Custom-config firmware tests: QIO flash, quad/octal PSRAM, and flash encryption."""
+"""Custom-config firmware tests: QIO flash, PSRAM (basic, octal, timing tuning, XIP), and flash encryption."""
 
 from __future__ import annotations
 
@@ -42,6 +42,55 @@ def test_psram_basic(chip, run_custom_firmware):
         **kwargs,
     )
     dut.expect_unity_test_output(timeout=30)
+    assert len(dut.testsuite.testcases) == 2
+
+
+@pytest.mark.requires(
+    "SOC_SPIRAM_SUPPORTED == 1 and SOC_MEMSPI_TIMING_TUNING_BY_MSPI_DELAY == 1"
+)
+@pytest.mark.parametrize(
+    ("speed_mhz", "extra_config"),
+    [
+        (80, ("CONFIG_SPIRAM_SPEED_80M=y", "CONFIG_ESPTOOLPY_FLASHFREQ_80M=y")),
+        (
+            120,
+            (
+                "CONFIG_SPIRAM_SPEED_80M=n",
+                "CONFIG_SPIRAM_SPEED_120M=y",
+                "CONFIG_ESPTOOLPY_FLASHFREQ_80M=n",
+                "CONFIG_ESPTOOLPY_FLASHFREQ_120M=y",
+                "CONFIG_SPI_FLASH_HPM_AUTO=n",
+                "CONFIG_SPI_FLASH_HPM_ENA=y",
+                "CONFIG_SPI_FLASH_HPM_DC_AUTO=n",
+                "CONFIG_SPI_FLASH_HPM_DC_DISABLE=y",
+            ),
+        ),
+    ],
+    ids=["80M", "120M"],
+)
+def test_psram_timing_tuning(chip, run_custom_firmware, speed_mhz, extra_config):
+    dut = run_custom_firmware(
+        "psram_timing_tuning.c",
+        extra_config=extra_config,
+        variant=f"{speed_mhz}m",
+        extra_args=chip.psram_qemu_args,
+    )
+    if speed_mhz == 120:
+        dut.expect_exact("Enter psram timing tuning", timeout=60)
+    dut.expect_exact(f"Speed: {speed_mhz}MHz", timeout=60)
+    dut.expect_exact(f"PSRAM_TIMING_SPEED_MHZ={speed_mhz}", timeout=60)
+    dut.expect_unity_test_output(timeout=60)
+    assert len(dut.testsuite.testcases) == 2
+
+
+@pytest.mark.requires("SOC_SPIRAM_XIP_SUPPORTED == 1")
+def test_psram_xip(chip, run_custom_firmware):
+    dut = run_custom_firmware(
+        "psram_xip.c",
+        extra_args=chip.psram_qemu_args,
+    )
+    dut.expect(r"(\.text xip on psram|Instructions copied and mapped to SPIRAM)", timeout=60)
+    dut.expect_unity_test_output(timeout=60)
     assert len(dut.testsuite.testcases) == 2
 
 
