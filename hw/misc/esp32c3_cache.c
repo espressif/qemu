@@ -86,6 +86,9 @@ static inline void esp32c3_write_mmu_value(ESP32C3CacheState *s, hwaddr reg_addr
                 xts_aes_class->decrypt(s->xts_aes, physical_address, cache_data, ESP32C3_PAGE_SIZE);
             }
         }
+        /* Flush the rom_device range (shared with the icache alias) so TCG
+         * invalidates stale translation blocks for the updated page. */
+        memory_region_flush_rom_device(&s->dcache, virtual_address, ESP32C3_PAGE_SIZE);
         s->mmu[index].val = e.val;
     }
 }
