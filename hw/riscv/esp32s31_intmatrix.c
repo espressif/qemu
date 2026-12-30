@@ -27,7 +27,6 @@ static void esp32s31_intmatrix_class_init(ObjectClass *klass, void *data)
     cls->status_words = S31_INTMTX_STATUS_WORDS;
     cls->date_offset = S31_INTMTX_DATE_OFF;
     cls->date_value = S31_INTMTX_DATE_VALUE;
-    cls->clic_config_ro_ones = 1u; /* NVBITS=1 */
     cls->has_smode = true;
 }
 

@@ -30,12 +30,21 @@
 
 #define CLIC_CONFIG_OFF         0x000
 #define CLIC_INFO_OFF           0x004
-#define CLIC_THRESH_OFF         0x008
 #define CLIC_CTRL_OFF           0x1000
+
+#define CLIC_CFG_MNLBITS_SHIFT  0
+#define CLIC_CFG_NMBITS_SHIFT   4
+#define CLIC_CFG_SNLBITS_SHIFT  16
+#define CLIC_CFG_UNLBITS_SHIFT  24
+#define CLIC_CFG_NLBITS_MAX     8u
+#define CLIC_CFG_SCLIC_MASK     ((0xFu << CLIC_CFG_UNLBITS_SHIFT) | \
+                                 (0xFu << CLIC_CFG_SNLBITS_SHIFT))
 
 #define CLIC_MAP_LINE_MASK      0x3Fu
 #define CLIC_CTL_PAD_MASK       0x1Fu
 #define CLIC_ATTR_MODE_MASK     0xC0u
+#define CLIC_ATTR_MODE_U        0x00u
+#define CLIC_ATTR_MODE_S        0x40u
 #define CLIC_ATTR_MODE_M        0xC0u
 #define CLIC_ATTR_WRITABLE_MASK 0x07u
 #define CLIC_ATTR_TRIG_SHIFT    1
@@ -54,27 +63,56 @@ static inline uint8_t source_line(const ESPClicState *s, uint32_t src)
     return s->irq_map[src] & CLIC_MAP_LINE_MASK;
 }
 
-static uint8_t sanitize_attr(const ESPClicState *s, uint8_t attr)
+static uint32_t sanitize_clic_config(const ESPClicState *s, uint32_t val)
 {
     const ESPClicClass *cls = ESP_CLIC_GET_CLASS(s);
-    uint8_t mode = extract32(s->clic_config, cls->nmbits_shift, 2)
-                   ? (attr & CLIC_ATTR_MODE_MASK)
-                   : CLIC_ATTR_MODE_M;
-    return mode | (attr & CLIC_ATTR_WRITABLE_MASK);
+    const uint32_t nmbits_max = cls->has_smode ? 2u : 1u;
+    const uint32_t mnlbits = MIN(extract32(val, CLIC_CFG_MNLBITS_SHIFT, 4),
+                                 CLIC_CFG_NLBITS_MAX);
+    const uint32_t nmbits = MIN(extract32(val, CLIC_CFG_NMBITS_SHIFT, 2),
+                                nmbits_max);
+    const uint32_t snlbits = MIN(extract32(val, CLIC_CFG_SNLBITS_SHIFT, 4),
+                                 CLIC_CFG_NLBITS_MAX);
+    const uint32_t unlbits = MIN(extract32(val, CLIC_CFG_UNLBITS_SHIFT, 4),
+                                 CLIC_CFG_NLBITS_MAX);
+
+    return (unlbits << CLIC_CFG_UNLBITS_SHIFT) |
+           (snlbits << CLIC_CFG_SNLBITS_SHIFT) |
+           (nmbits << CLIC_CFG_NMBITS_SHIFT) |
+           (mnlbits << CLIC_CFG_MNLBITS_SHIFT);
+}
+
+static uint8_t effective_attr_mode(const ESPClicState *s, uint8_t raw_attr)
+{
+    const ESPClicClass *cls = ESP_CLIC_GET_CLASS(s);
+    const uint32_t nmbits = extract32(s->clic_config,
+                                      CLIC_CFG_NMBITS_SHIFT, 2);
+
+    if (nmbits == 0) {
+        return CLIC_ATTR_MODE_M;
+    }
+    if (nmbits == 1) {
+        if (raw_attr & 0x80u) {
+            return CLIC_ATTR_MODE_M;
+        }
+        return cls->has_smode ? CLIC_ATTR_MODE_S : CLIC_ATTR_MODE_U;
+    }
+    return raw_attr & CLIC_ATTR_MODE_MASK;
+}
+
+static uint8_t sanitize_attr(const ESPClicState *s, uint8_t attr)
+{
+    return effective_attr_mode(s, attr) | (attr & CLIC_ATTR_WRITABLE_MASK);
 }
 
 static bool line_is_smode(const ESPClicState *s, int line)
 {
     const ESPClicClass *cls = ESP_CLIC_GET_CLASS(s);
-    if (!cls->has_smode) {
+    if (!cls->has_smode || line <= 0 || line >= ESP_CLIC_NUM_INT) {
         return false;
     }
-    uint32_t nmbits = extract32(s->clic_config, cls->nmbits_shift, 2);
-    if (nmbits == 0 || line <= 0 || line >= ESP_CLIC_NUM_INT) {
-        return false;
-    }
-    uint8_t attr = (s->clic_ctrl[line] >> 16) & 0xFFu;
-    return (attr >> 6) == 1;
+    uint8_t raw_attr = (s->clic_ctrl[line] >> 16) & 0xFFu;
+    return effective_attr_mode(s, raw_attr) == CLIC_ATTR_MODE_S;
 }
 
 static uint8_t line_trig(const ESPClicState *s, int line)
@@ -134,11 +172,7 @@ static bool line_should_assert(const ESPClicState *s, int line)
     if (line <= 0 || line > ESP_CLIC_CPU_INT_COUNT) {
         return false;
     }
-    uint8_t thres = line_is_smode(s, line) ? s->s_irq_thres : s->irq_thres;
-    uint8_t level = s->irq_prio[line] | CLIC_CTL_PAD_MASK;
-    return BIT_SET(s->irq_enabled, line) &&
-           line_is_pending(s, line) &&
-           (level > thres);
+    return BIT_SET(s->irq_enabled, line) && line_is_pending(s, line);
 }
 
 static void update_line(ESPClicState *s, int line)
@@ -292,23 +326,17 @@ static uint64_t clic_read_common(ESPClicState *s, hwaddr addr,
 {
     const ESPClicClass *cls = ESP_CLIC_GET_CLASS(s);
 
-    if (addr == CLIC_CONFIG_OFF) {
-        if (smode) {
-            return extract32(s->clic_config, cls->nmbits_shift, 2) >= 1
-                   ? (s->clic_config & 0x1Fu) : 0;
-        }
-        return s->clic_config;
-    } else if (addr == CLIC_INFO_OFF) {
-        return cls->clic_info;
-    } else if (addr == CLIC_THRESH_OFF) {
-        if (smode) {
-            return (uint32_t)s->s_irq_thres | ((uint32_t)s->s_irq_thres << 24);
-        }
-        return (uint32_t)s->irq_thres << 24;
+    if (addr < CLIC_CONFIG_OFF + 4) {
+        uint32_t val = smode ? (s->clic_config & CLIC_CFG_SCLIC_MASK)
+                             : s->clic_config;
+        return val >> ((addr & 3) * 8);
+    } else if (addr >= CLIC_INFO_OFF && addr < CLIC_INFO_OFF + 4) {
+        uint32_t val = smode ? 0 : cls->clic_info;
+        return val >> ((addr & 3) * 8);
     } else if (addr >= CLIC_CTRL_OFF &&
                addr < CLIC_CTRL_OFF + ESP_CLIC_NUM_INT * 4) {
         uint32_t line = (addr - CLIC_CTRL_OFF) / 4;
-        if (line < ESP_CLIC_NUM_INT) {
+        if (line > 0 && line < ESP_CLIC_NUM_INT) {
             if (smode && !line_is_smode(s, line)) {
                 return 0;
             }
@@ -335,7 +363,8 @@ static void clic_write_ctrl(ESPClicState *s, hwaddr addr, uint64_t value,
 {
     const uint32_t base = addr & ~3u;
     const uint32_t line = (base - CLIC_CTRL_OFF) / 4;
-    if (line >= ESP_CLIC_NUM_INT || line > ESP_CLIC_CPU_INT_COUNT) {
+    if (line == 0 || line >= ESP_CLIC_NUM_INT ||
+        line > ESP_CLIC_CPU_INT_COUNT) {
         return;
     }
     if (smode && !line_is_smode(s, line)) {
@@ -363,13 +392,18 @@ static void clic_write_ctrl(ESPClicState *s, hwaddr addr, uint64_t value,
         } else if (b == 1) {
             byte_val &= 1u;
         } else if (b == 2) {
-            if (smode) {
-                /* S-mode cannot change attr.mode bits [7:6] */
-                byte_val = (byte_val & CLIC_ATTR_WRITABLE_MASK) |
-                           ((old >> 16) & CLIC_ATTR_MODE_MASK);
-            } else {
-                byte_val = sanitize_attr(s, byte_val);
+            const uint8_t old_mode = (old >> 16) & CLIC_ATTR_MODE_MASK;
+            uint8_t new_mode = old_mode;
+            if (!smode) {
+                const uint32_t nmbits = extract32(s->clic_config,
+                                                  CLIC_CFG_NMBITS_SHIFT, 2);
+                if (nmbits == 1) {
+                    new_mode = (byte_val & 0x80u) | (old_mode & 0x40u);
+                } else if (nmbits >= 2) {
+                    new_mode = byte_val & CLIC_ATTR_MODE_MASK;
+                }
             }
+            byte_val = new_mode | (byte_val & CLIC_ATTR_WRITABLE_MASK);
         } else if (b == 3) {
             byte_val |= CLIC_CTL_PAD_MASK;
         }
@@ -402,7 +436,8 @@ static void clic_write_ctrl(ESPClicState *s, hwaddr addr, uint64_t value,
     }
     s->irq_prio[line] = ((cur >> 24) & 0xFFu) | CLIC_CTL_PAD_MASK;
     if (s->cpu) {
-        esp_cpu_clic_set_line(s->cpu, line, (cur >> 16) & 0xFFu,
+        esp_cpu_clic_set_line(s->cpu, line,
+                              sanitize_attr(s, (cur >> 16) & 0xFFu),
                               s->irq_prio[line]);
     }
 
@@ -412,32 +447,33 @@ static void clic_write_ctrl(ESPClicState *s, hwaddr addr, uint64_t value,
 static void clic_write_common(ESPClicState *s, hwaddr addr, uint64_t value,
                               unsigned int size, bool smode)
 {
-    const ESPClicClass *cls = ESP_CLIC_GET_CLASS(s);
+    if (addr < CLIC_CONFIG_OFF + 4) {
+        const uint32_t shift = (addr & 3) * 8;
+        const uint32_t mask = (size >= 4)
+                              ? 0xFFFFFFFFu
+                              : (((1u << (size * 8)) - 1u) << shift);
+        const uint32_t merged = (s->clic_config & ~mask) |
+                                (((uint32_t)value << shift) & mask);
 
-    if (addr == CLIC_CONFIG_OFF) {
-        if (!smode) {
-            s->clic_config = value | cls->clic_config_ro_ones;
-            if (cls->has_smode) {
-                if (s->cpu) {
-                    esp_cpu_clic_set_cfg(s->cpu, s->clic_config);
-                }
-                refresh_all(s);
-            }
-        }
-    } else if (addr == CLIC_THRESH_OFF) {
         if (smode) {
-            uint8_t prio = (value & 0xFF000000u) ? ((value >> 24) & 0xff)
-                                                 : (value & 0xff);
-            if (prio != s->s_irq_thres) {
-                s->s_irq_thres = prio;
-                refresh_all(s);
-            }
+            const uint32_t s_fields = sanitize_clic_config(s, merged) &
+                                      CLIC_CFG_SCLIC_MASK;
+            s->clic_config = (s->clic_config & ~CLIC_CFG_SCLIC_MASK) |
+                             s_fields;
         } else {
-            const uint8_t prio = (value >> 24) & 0xff;
-            if (prio != s->irq_thres) {
-                s->irq_thres = prio;
-                refresh_all(s);
+            s->clic_config = sanitize_clic_config(s, merged);
+            if (s->cpu) {
+                esp_cpu_clic_set_cfg(s->cpu,
+                                     extract32(s->clic_config,
+                                               CLIC_CFG_NMBITS_SHIFT, 2));
+                for (uint32_t i = 1; i <= ESP_CLIC_CPU_INT_COUNT; i++) {
+                    uint8_t attr = sanitize_attr(s,
+                                                 (s->clic_ctrl[i] >> 16) &
+                                                 0xFFu);
+                    esp_cpu_clic_set_line(s->cpu, i, attr, s->irq_prio[i]);
+                }
             }
+            refresh_all(s);
         }
     } else if (addr >= CLIC_CTRL_OFF &&
                addr < CLIC_CTRL_OFF + ESP_CLIC_NUM_INT * 4) {
@@ -494,19 +530,17 @@ static const MemoryRegionOps esp_sclic_ops = {
 static void esp_clic_reset_hold(Object *obj, ResetType type)
 {
     ESPClicState *s = ESP_CLIC(obj);
-    const ESPClicClass *cls = ESP_CLIC_GET_CLASS(obj);
 
     memset(s->irq_map, 0, sizeof(s->irq_map));
     for (int i = 0; i <= ESP_CLIC_CPU_INT_COUNT; i++) {
         s->irq_prio[i] = CLIC_CTL_PAD_MASK;
     }
-    for (int i = 0; i < ESP_CLIC_NUM_INT; i++) {
+    s->clic_ctrl[0] = 0;
+    for (int i = 1; i < ESP_CLIC_NUM_INT; i++) {
         s->clic_ctrl[i] = CLIC_CTRL_RESET_VALUE;
     }
     memset(s->irq_levels, 0, sizeof(s->irq_levels));
-    s->clic_config = cls->clic_config_ro_ones;
-    s->irq_thres = 0;
-    s->s_irq_thres = 0;
+    s->clic_config = 0;
     s->irq_enabled = 0;
     s->irq_edge_pending = 0;
     for (int i = 0; i <= ESP_CLIC_CPU_INT_COUNT; i++) {
@@ -518,9 +552,7 @@ static void esp_clic_reset_hold(Object *obj, ResetType type)
      * with external IRQs unmasked.
      */
     if (s->cpu) {
-        if (cls->has_smode) {
-            esp_cpu_clic_set_cfg(s->cpu, s->clic_config);
-        }
+        esp_cpu_clic_set_cfg(s->cpu, 0);
         riscv_csr_write(&s->cpu->parent_obj.env, CSR_MIE, 0xFFFFFFFFu);
     }
 }
@@ -589,7 +621,6 @@ static void esp_clic_class_init(ObjectClass *klass, void *data)
     cls->clic_io_size = ESP_CLIC_DEFAULT_CLIC_IO_SIZE;
     cls->map_write_mask = CLIC_MAP_LINE_MASK;
     cls->clic_info = ESP_CLIC_INFO_DEFAULT;
-    cls->nmbits_shift = 4;
     cls->map_read = esp_clic_default_map_read;
     cls->map_write = esp_clic_default_map_write;
 }

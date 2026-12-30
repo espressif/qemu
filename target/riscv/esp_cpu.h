@@ -195,9 +195,9 @@ void esp_cpu_set_freq(EspRISCVCPU *cpu, uint32_t freq_hz);
 void esp_cpu_clic_set_line(EspRISCVCPU *cpu, uint32_t line, uint8_t attr, uint8_t ctl);
 
 /**
- * @brief Report CLIC cliccfg updates (specifically nmbits) to a CLIC core.
+ * @brief Report CLIC cliccfg.nmbits updates to a CLIC core.
  */
-void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint32_t cliccfg);
+void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint8_t nmbits);
 
 /**
  * Register a callback to be invoked after every guest write to the mie CSR.

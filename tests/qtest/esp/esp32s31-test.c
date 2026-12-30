@@ -715,14 +715,35 @@ static void test_s31_sclic_delegation(void)
     const uint32_t line16_off = 0x1000 + 16 * 4;
     const uint32_t line17_off = 0x1000 + 17 * 4;
 
-    /* Out of reset: NVBITS=1, nmbits=0, so S-mode cliccfg reads 0 */
-    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==, 0x00000001);
+    /* Out of reset: cliccfg/scliccfg/sclicinfo/sclicthresh read 0 */
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==, 0);
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x00), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x04), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x08), ==, 0);
+
+    /* scliccfg aliases [27:24] (unlbits) and [19:16] (snlbits), clamped to 8 */
+    esp_reg_writel(qts, DR_REG_CLIC_BASE, 0x00, 0x03030003);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x00), ==,
+                    0x03030000);
+    esp_reg_writel(qts, DR_REG_SCLIC_BASE, 0x00, 0x0405003F);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x00), ==,
+                    0x04050000);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==,
+                    0x04050003);
 
     /* Set cliccfg nmbits=1 (bits [5:4]), delegate line 16 to S, keep 17 in M */
-    esp_reg_writel(qts, DR_REG_CLIC_BASE, 0x00, (1U << 4) | 1U);
+    esp_reg_writel(qts, DR_REG_CLIC_BASE, 0x00, 0x03030013);
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x00), ==,
-                    (1U << 4) | 1U);
+                    0x03030000);
+    esp_reg_writel(qts, DR_REG_SCLIC_BASE, 0x00, 0xFFFFFFFF);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x00), ==,
+                    0x08080000);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==,
+                    0x08080013);
+    esp_reg_writel(qts, DR_REG_SCLIC_BASE, 0x00, 0x00000000);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==,
+                    0x00000013);
+
     esp_reg_writel(qts, DR_REG_CLIC_BASE, line16_off, (1U << 22));
     esp_reg_writel(qts, DR_REG_CLIC_BASE, line17_off,
                    (3U << 22) | (0x40U << 24));
@@ -742,13 +763,9 @@ static void test_s31_sclic_delegation(void)
     g_assert_cmphex(m17 & (0xFFU << 24), ==, 0x5FU << 24);
     g_assert_cmphex(m17 & BIT(8), ==, 0);
 
-    /* S-mode threshold 0xFF masks even max-priority line 16 */
-    esp_reg_writel(qts, DR_REG_SCLIC_BASE, 0x08, 0xFF);
-    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x08) & 0xFF,
-                    ==, 0xFF);
-    esp_reg_writel(qts, DR_REG_SCLIC_BASE, 0x08, 0x00);
-    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x08) & 0xFF,
-                    ==, 0x00);
+    /* MMIO sclicintthresh (+0x08) is RAZ/WI (S-mode uses sintthresh CSR) */
+    esp_reg_writel(qts, DR_REG_SCLIC_BASE, 0x08, 0xFFFFFFFF);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x08), ==, 0);
 
     qtest_quit(qts);
 }
@@ -969,10 +986,12 @@ static void test_s31_sdmmc_dma_and_reset(void)
 static void assert_s31_reset_defaults(QTestState *qts)
 {
     /* CLIC / SCLIC */
-    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==, 0x00000001);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x00), ==, 0x00000000);
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x04), ==, 0x08600030);
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_CLIC_BASE, 0x08), ==, 0x00000000);
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x00), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x04), ==, 0);
+    g_assert_cmphex(esp_reg_readl(qts, DR_REG_SCLIC_BASE, 0x08), ==, 0);
 
     /* HP_SYSTEM & HP_ALIVE_SYS */
     g_assert_cmphex(esp_reg_readl(qts, DR_REG_HP_SYS_BASE, 0x000),

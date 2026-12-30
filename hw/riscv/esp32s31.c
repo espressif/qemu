@@ -576,7 +576,6 @@ static void esp32s31_machine_init(MachineState *machine)
         qdev_prop_set_uint64(cpu_dev, "mimpid", 1);
         qdev_prop_set_bit(cpu_dev, "has-pma", true);
         qdev_prop_set_bit(cpu_dev, "clic-ext-irq", true);
-        qdev_prop_set_uint8(cpu_dev, "clic-thresh-pad", 0x0f);
 
         CPURISCVState *env = &ms->cpu[i].parent_obj.env;
         /*

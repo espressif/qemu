@@ -3,8 +3,9 @@
  *
  * Covers rising and falling edge latching, clicintip write set/clear,
  * multi-source OR-gate and remap edge detection, level/edge switching,
- * threshold gating, system reset, and clicintctl/clicintattr readback.
- * Hardware behaviour was verified on ESP32-C5 v1.0 and ESP32-P4 v3.1 silicon.
+ * system reset, cliccfg/clicintattr.mode clamping, and clicintctrl readback.
+ * Hardware behaviour was verified on ESP32-C5 v1.0, ESP32-C61 v1.2,
+ * ESP32-H4 v0.2, ESP32-P4 v3.1, and ESP32-S31 v0.0 silicon.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 or
@@ -37,6 +38,7 @@ typedef struct {
     const char *out_irq_name;
     int src0;
     int src1;
+    bool has_smode;
 } ClicCase;
 
 static uint32_t clic_ctrl_addr(const ClicCase *c, uint32_t line)
@@ -75,11 +77,33 @@ static void test_clic_readback(const void *data)
     const uint32_t line = 23;
     const uint32_t hi_line = 47;
 
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_CONFIG_OFF), ==, 0);
     g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_INFO_OFF),
                     ==, CLIC_INFO_EXPECTED);
 
-    /* Reset defaults: ctl=0x1F (low 5 bits hardwired 1), attr.mode=3 (0xC0) */
-    g_assert_cmphex(clic_read_ctrl(qts, c, 0), ==, CLIC_CTRL_RESET);
+    /* MMIO clicintthresh (+0x08) is RAZ/WI on standard CLIC silicon */
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_THRESH_OFF), ==, 0);
+    esp_reg_writel(qts, c->clic_base, CLIC_THRESH_OFF, 0xFFFFFFFF);
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_THRESH_OFF), ==, 0);
+
+    /* cliccfg clamping: [3:0]/[19:16]/[27:24] max 8, [5:4] max 1 (M+U) or 2 */
+    const uint32_t cfg_all_ones = c->has_smode ? 0x08080028u : 0x08080018u;
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x00000000);
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_CONFIG_OFF), ==, 0);
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0xFFFFFFFF);
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_CONFIG_OFF),
+                    ==, cfg_all_ones);
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x00000040);
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_CONFIG_OFF), ==, 0);
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x09090039);
+    g_assert_cmphex(esp_reg_readl(qts, c->clic_base, CLIC_CONFIG_OFF),
+                    ==, cfg_all_ones);
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x00000000);
+
+    /* Line 0 is RAZ/WI; external lines reset to ctl=0x1F, attr.mode=3 (0xC0) */
+    g_assert_cmphex(clic_read_ctrl(qts, c, 0), ==, 0);
+    clic_write_ctrl(qts, c, 0, 0xFFFFFFFF);
+    g_assert_cmphex(clic_read_ctrl(qts, c, 0), ==, 0);
     g_assert_cmphex(clic_read_ctrl(qts, c, line), ==, CLIC_CTRL_RESET);
     g_assert_cmphex(clic_read_ctrl(qts, c, hi_line), ==, CLIC_CTRL_RESET);
 
@@ -111,6 +135,51 @@ static void test_clic_readback(const void *data)
     g_assert_cmphex(qtest_readb(qts, base + 2), ==, 0xC3);
     g_assert_cmphex(qtest_readb(qts, base + 3), ==, 0x5F);
     g_assert_cmphex(clic_read_ctrl(qts, c, line), ==, 0x5FC30101);
+
+    /* clicintattr.mode clamping vs cliccfg.nmbits */
+    static const uint8_t modes[4] = { 0x00, 0x40, 0x80, 0xC0 };
+    const uint8_t nm1_lo = c->has_smode ? 0x40 : 0x00;
+
+    /* nmbits=0: all writes read back as M-mode (0xC0) and keep stored mode */
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x03);
+    for (int i = 0; i < 4; i++) {
+        qtest_writeb(qts, base + 2, modes[i]);
+        g_assert_cmphex(qtest_readb(qts, base + 2), ==, 0xC0);
+    }
+
+    /* Raising nmbits=1 after writing 0x00 under nmbits=0 preserves M-mode */
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x13);
+    g_assert_cmphex(qtest_readb(qts, base + 2), ==, 0xC0);
+
+    /* nmbits=1: bit 7 selects M (0xC0) vs S (0x40 on S31) or U (0x00 on M+U) */
+    for (int i = 0; i < 4; i++) {
+        qtest_writeb(qts, base + 2, modes[i]);
+        g_assert_cmphex(qtest_readb(qts, base + 2), ==,
+                        (i < 2) ? nm1_lo : 0xC0);
+    }
+
+    /* Dynamic nmbits downgrade/upgrade preserves stored mode bits */
+    qtest_writeb(qts, base + 2, 0x40);
+    g_assert_cmphex(qtest_readb(qts, base + 2), ==, nm1_lo);
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x03);
+    g_assert_cmphex(qtest_readb(qts, base + 2), ==, 0xC0);
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x13);
+    g_assert_cmphex(qtest_readb(qts, base + 2), ==, nm1_lo);
+
+    if (c->has_smode) {
+        /* nmbits=2 (M+S+U): all 4 mode encodings round-trip */
+        esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x23);
+        for (int i = 0; i < 4; i++) {
+            qtest_writeb(qts, base + 2, modes[i]);
+            g_assert_cmphex(qtest_readb(qts, base + 2), ==, modes[i]);
+        }
+        qtest_writeb(qts, base + 2, 0x00);
+        esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x13);
+        g_assert_cmphex(qtest_readb(qts, base + 2), ==, 0x40);
+        esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x23);
+        g_assert_cmphex(qtest_readb(qts, base + 2), ==, 0x00);
+    }
+    esp_reg_writel(qts, c->clic_base, CLIC_CONFIG_OFF, 0x00);
 
     /* Lines above 31 (e.g. line 47) use 64-bit bitmaps without truncation */
     qtest_irq_intercept_out_named(qts, c->intmatrix_path, c->out_irq_name);
@@ -175,13 +244,6 @@ static void test_clic_rising_edge(const void *data)
     g_assert_cmphex(clic_read_ctrl(qts, c, line) & 1, ==, 1);
     g_assert_true(qtest_get_irq(qts, line));
     clic_set_source(qts, c, c->src1, 0);
-
-    /* Inclusive threshold masks prio 1 (0x3F) while ip stays latched */
-    esp_reg_writel(qts, c->clic_base, CLIC_THRESH_OFF, 0x3Fu << 24);
-    g_assert_cmphex(clic_read_ctrl(qts, c, line) & 1, ==, 1);
-    g_assert_false(qtest_get_irq(qts, line));
-    esp_reg_writel(qts, c->clic_base, CLIC_THRESH_OFF, 0x1Fu << 24);
-    g_assert_true(qtest_get_irq(qts, line));
 
     /* Software ip=1 / ip=0 writes work on an idle edge line */
     qtest_writeb(qts, clic_ctrl_addr(c, line), 0);
@@ -362,6 +424,7 @@ static void register_clic_tests(void)
             .out_irq_name = "misc.esp32s31.intmatrix.out_irqs",
             .src0 = 10,
             .src1 = 11,
+            .has_smode = true,
         },
     };
 

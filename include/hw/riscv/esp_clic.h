@@ -4,7 +4,7 @@
  * Models the interrupt source-to-CPU-line mapping block (Region 0), the
  * machine-mode CLIC register block (Region 1), and an optional supervisor-mode
  * CLIC alias block (Region 2). Per-SoC subclasses configure input counts,
- * Region 0 status register offsets, and CLIC config field positions.
+ * Region 0 status register offsets, and optional supervisor-mode support.
  *
  * Copyright (c) 2026 Espressif Systems (Shanghai) Co. Ltd.
  *
@@ -30,7 +30,7 @@ OBJECT_DECLARE_TYPE(ESPClicState, ESPClicClass, ESP_CLIC)
 #define ESP_CLIC_DEFAULT_MAP_IO_SIZE    0x800
 #define ESP_CLIC_DEFAULT_CLIC_IO_SIZE   0x2000
 
-/* num_trigger=4, ctlbits=3, num_int=48 (verified on C5 v1.0, P4 v3.1, S31) */
+/* num_trigger=4, ctlbits=3, num_int=48 (C5, C61, H4, P4 v3.1, S31) */
 #define ESP_CLIC_INFO_DEFAULT           0x08600030u
 
 struct ESPClicState {
@@ -47,8 +47,6 @@ struct ESPClicState {
     uint16_t irq_map[ESP_CLIC_MAX_INPUTS];
 
     uint8_t irq_prio[ESP_CLIC_CPU_INT_COUNT + 1];
-    uint8_t irq_thres;
-    uint8_t s_irq_thres;
     uint64_t irq_enabled;
     uint64_t irq_edge_pending;
     uint64_t irq_levels[ESP_CLIC_LEVEL_WORDS];
@@ -75,8 +73,6 @@ struct ESPClicClass {
     uint32_t date_value;
 
     uint32_t clic_info;
-    uint8_t nmbits_shift;
-    uint32_t clic_config_ro_ones;
     bool has_smode;
 
     uint64_t (*map_read)(ESPClicState *s, hwaddr addr, unsigned int size);

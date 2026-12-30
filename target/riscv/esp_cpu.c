@@ -724,9 +724,9 @@ void esp_cpu_clic_set_line(EspRISCVCPU *cpu, uint32_t line, uint8_t attr, uint8_
     esp_cpu_update_parent_irq(cpu);
 }
 
-void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint32_t cliccfg)
+void esp_cpu_clic_set_cfg(EspRISCVCPU *cpu, uint8_t nmbits)
 {
-    cpu->clic_nmbits = extract32(cliccfg, 4, 2);
+    cpu->clic_nmbits = nmbits;
     esp_cpu_update_parent_irq(cpu);
 }
 
@@ -1283,7 +1283,7 @@ static Property riscv_harts_props[] = {
     DEFINE_PROP_BOOL("has-pma", EspRISCVCPU, has_pma, false),
     DEFINE_PROP_BOOL("has-pmp32", EspRISCVCPU, has_pmp32, false),
     DEFINE_PROP_BOOL("clic-ext-irq", EspRISCVCPU, clic_ext_irq, false),
-    DEFINE_PROP_UINT8("clic-thresh-pad", EspRISCVCPU, clic_thresh_pad, 0),
+    DEFINE_PROP_UINT8("clic-thresh-pad", EspRISCVCPU, clic_thresh_pad, 0x0f),
     DEFINE_PROP_BOOL("mie-as-bitmap", EspRISCVCPU, mie_as_bitmap, false),
     DEFINE_PROP_END_OF_LIST(),
 };
