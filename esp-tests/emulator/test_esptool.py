@@ -151,7 +151,6 @@ def test_esptool_read_mac_icount(
 
 
 @pytest.mark.no_icount
-@pytest.mark.requires('QEMU_ARCH == "xtensa"')
 def test_esptool_stub_write_flash(chip, qemu_launcher, tmp_path: Path):
     """Upload the stub flasher, write a payload to flash, and verify hash."""
     flash_img = tmp_path / f"{chip.name}_stub_flashed.bin"
