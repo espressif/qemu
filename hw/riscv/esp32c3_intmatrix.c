@@ -232,6 +232,9 @@ static void esp32c3_intmatrix_write(void* opaque, hwaddr addr, uint64_t value, u
         const uint8_t priority = value & 0xf;
         const uint32_t line = (index - ESP32C3_INTMATRIX_IO_PRIO_START) + 1;
         s->irq_prio[line] = priority;
+        if (s->cpu) {
+            esp_cpu_set_irq_prio(s->cpu, line, priority);
+        }
 #if INTMATRIX_DEBUG
         info_report("\x1b[31m[INTMATRIX] Priority of line %d set to %d\x1b[0m\n", line, priority);
 #endif
@@ -334,6 +337,9 @@ static void esp32c3_intmatrix_reset_hold(Object *obj, ResetType type)
     s->irq_edge_claimed = 0;
     s->irq_enabled = 0;
     for (int i = 0; i <= ESP32C3_CPU_INT_COUNT; i++) {
+        if (s->cpu && i > 0) {
+            esp_cpu_set_irq_prio(s->cpu, i, 0);
+        }
         qemu_irq_lower(s->out_irqs[i]);
     }
 

@@ -645,6 +645,15 @@ void esp_cpu_set_intc_claim_cb(EspRISCVCPU *cpu,
     cpu->intc_claim_opaque = opaque;
 }
 
+void esp_cpu_set_irq_prio(EspRISCVCPU *cpu, uint32_t line, uint8_t prio)
+{
+    assert(line <= ESP_CPU_INT_LINES);
+    if (line == 0) {
+        return;
+    }
+    cpu->irq_prio[line] = prio;
+}
+
 
 static int esp_cpu_clic_line_mode(EspRISCVCPU *cpu, uint32_t line)
 {
@@ -862,13 +871,25 @@ static uint32_t esp_cpu_select_irq_cause(EspRISCVCPU *cpu)
         return esp_cpu_clic_select_irq_cause_mode(cpu, PRV_M);
     }
 
-    for (uint32_t i = 1; i <= ESP_CPU_INT_LINES_MAX; i++) {
-        if (BIT_SET(cpu->irq_lines, i)) {
-            return i;
+    /*
+     * Select the highest-priority asserted line (1..31). Equal priorities
+     * break ties by lowest line number (C3 TRM 1.5, C6 TRM 1.6.2).
+     */
+    uint32_t cause = 0;
+    int best_prio = -1;
+
+    for (uint32_t i = 1; i <= ESP_CPU_INT_LINES; i++) {
+        if (!BIT_SET(cpu->irq_lines, i)) {
+            continue;
+        }
+        int prio = cpu->irq_prio[i];
+        if (prio > best_prio) {
+            cause = i;
+            best_prio = prio;
         }
     }
 
-    return 0;
+    return cause;
 }
 
 /**
@@ -1019,6 +1040,7 @@ static void esp_cpu_reset(void *opaque)
 {
     EspRISCVCPU *cpu = opaque;
     cpu->irq_lines = 0;
+    memset(cpu->irq_prio, 0, sizeof(cpu->irq_prio));
     cpu->mie_enabled = 0;
     memset(cpu->pmacfg, 0, sizeof(cpu->pmacfg));
     memset(cpu->pmaaddr, 0, sizeof(cpu->pmaaddr));

@@ -84,6 +84,11 @@ typedef struct EspRISCVCPU {
     qemu_irq parent_s_irq;
     /* Bitmap of interrupt matrix output lines currently asserted on CPU inputs. */
     uint64_t irq_lines;
+    /*
+     * Per-line priorities (0..15) for non-CLIC INTC/PLIC cores, updated via
+     * esp_cpu_set_irq_prio().
+     */
+    uint8_t irq_prio[ESP_CPU_INT_LINES + 1];
     /* Espressif PMA (Physical Memory Attribute) extension. Set by SOC machine
      * code: the ESP32-C6 needs the PMA CSRs registered, the ESP32-C3 does not. */
     bool has_pma;
@@ -225,6 +230,12 @@ void esp_cpu_set_clic_shv_ack_cb(EspRISCVCPU *cpu,
 void esp_cpu_set_intc_claim_cb(EspRISCVCPU *cpu,
                                void (*cb)(void *opaque, uint32_t line),
                                void *opaque);
+
+/**
+ * Report the priority (0..15) of external interrupt line 1..31 to a
+ * non-CLIC INTC/PLIC core for priority-based arbitration.
+ */
+void esp_cpu_set_irq_prio(EspRISCVCPU *cpu, uint32_t line, uint8_t prio);
 
 
 typedef struct EspRISCVCPUClass {

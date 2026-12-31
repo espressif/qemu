@@ -308,6 +308,9 @@ static void esp_plic_write(void *opaque, hwaddr addr, uint64_t value,
         uint32_t line = (addr - PLIC_PRI_START) / 4;
         if (line <= ESP_PLIC_CPU_INT_COUNT) {
             s->irq_prio[line] = value & 0xf;
+            if (s->cpu && line > 0) {
+                esp_cpu_set_irq_prio(s->cpu, line, s->irq_prio[line]);
+            }
             update_line(s, line);
         }
     } else if (addr == PLIC_THRESH_OFF) {
@@ -349,6 +352,9 @@ static void esp_plic_reset_hold(Object *obj, ResetType type)
     s->irq_edge_pending = 0;
     s->irq_edge_claimed = 0;
     for (int i = 0; i <= ESP_PLIC_CPU_INT_COUNT; i++) {
+        if (s->cpu && i > 0) {
+            esp_cpu_set_irq_prio(s->cpu, i, 0);
+        }
         qemu_irq_lower(s->out_irqs[i]);
     }
 
