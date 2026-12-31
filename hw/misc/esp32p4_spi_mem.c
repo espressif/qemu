@@ -16,7 +16,7 @@
 #include "qemu/module.h"
 #include "hw/sysbus.h"
 #include "hw/misc/esp32p4_spi_mem.h"
-#include "sysemu/block-backend-io.h"
+#include "sysemu/block-backend.h"
 #include "exec/memory.h"
 
 #define A_P4_SPI_MEM_CMD                0x000
@@ -51,6 +51,8 @@ static void esp32p4_spi_mem_load_page(ESP32P4SpiMemState *s,
 
     if (mmu_val & P4_MMU_VALID_BIT) {
         uint32_t physical_offset = (mmu_val & P4_MMU_PAGE_NUM_MASK) * page_size;
+        /* Drain in-flight m25p80 async writes before reading flash. */
+        blk_drain(s->flash_blk);
         blk_pread(s->flash_blk, physical_offset, page_size, window, 0);
     } else {
         uint32_t *words = (uint32_t *)window;

@@ -17,7 +17,7 @@
 #include "qemu/bitops.h"
 #include "hw/sysbus.h"
 #include "hw/misc/esp32s31_spi_mem.h"
-#include "sysemu/block-backend-io.h"
+#include "sysemu/block-backend.h"
 #include "exec/memory.h"
 
 #define A_S31_SPI_MEM_CMD                   0x000
@@ -68,6 +68,8 @@ static void esp32s31_spi_mem_load_page(ESP32S31SpiMemState *s,
         if (blk_len > 0 && phys_off < (uint64_t)blk_len) {
             const uint32_t avail = MIN((uint64_t)page_size,
                                        (uint64_t)blk_len - phys_off);
+            /* Drain in-flight m25p80 async writes before reading flash. */
+            blk_drain(s->flash_blk);
             blk_pread(s->flash_blk, phys_off, avail, window, 0);
             if (avail < page_size) {
                 memset(window + avail, 0xFF, page_size - avail);

@@ -20,7 +20,7 @@
 #include "qapi/error.h"
 #include "hw/sysbus.h"
 #include "hw/misc/esp32c5_spi_mem.h"
-#include "sysemu/block-backend-io.h"
+#include "sysemu/block-backend.h"
 #include "exec/address-spaces.h"
 #include "exec/memory.h"
 
@@ -90,6 +90,8 @@ static void esp32c5_spi_mem_load_page(ESP32C5SpiMemState *s,
                      entry_index, page_number, physical_offset,
                      (uint64_t)virtual_offset, page_size);
 #endif
+            /* Drain in-flight m25p80 async writes before reading flash. */
+            blk_drain(s->flash_blk);
             blk_pread(s->flash_blk, physical_offset, page_size, flash_data, 0);
             memory_region_flush_rom_device(&s->flash_mr, physical_offset,
                                            page_size);

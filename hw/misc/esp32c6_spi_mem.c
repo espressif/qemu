@@ -14,7 +14,7 @@
 #include "hw/sysbus.h"
 #include "hw/registerfields.h"
 #include "hw/misc/esp32c6_spi_mem.h"
-#include "sysemu/block-backend-io.h"
+#include "sysemu/block-backend.h"
 #include "exec/memory.h"
 
 #define SPI_MEM_DEBUG 0
@@ -63,6 +63,8 @@ static void esp32c6_spi_mem_load_page(ESP32C6SpiMemState *s, uint32_t entry_inde
         qemu_log("SPI_MEM: load page entry=%u page=%u flash_off=0x%x virt_off=0x%x page_sz=%u\n",
                  entry_index, page_number, physical_offset, virtual_offset, page_size);
 #endif
+        /* Drain in-flight m25p80 async writes before reading flash. */
+        blk_drain(s->flash_blk);
         blk_pread(s->flash_blk, physical_offset, page_size, cache_data, 0);
     } else {
         uint32_t *word_data = (uint32_t *)cache_data;

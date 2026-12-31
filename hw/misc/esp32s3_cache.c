@@ -22,7 +22,7 @@
 #include "hw/qdev-properties.h"
 #include "hw/misc/esp32s3_cache.h"
 #include "hw/misc/esp32s3_xts_aes.h"
-#include "sysemu/block-backend-io.h"
+#include "sysemu/block-backend.h"
 #include "hw/misc/esp32s3_reg.h"
 
 
@@ -106,6 +106,8 @@ static inline void esp32s3_write_mmu_value(ESP32S3CacheState *s, hwaddr reg_addr
         if (!e.invalid) {
             if (e.type == ESP32S3_MMU_TYPE_FLASH && s->flash_blk != NULL) {
                 uint8_t* cache_data = ((uint8_t*) memory_region_get_ram_ptr(&s->flash_mr)) + physical_address;
+                /* Drain in-flight m25p80 async writes before reading flash. */
+                blk_drain(s->flash_blk);
                 blk_pread(s->flash_blk, physical_address, ESP32S3_PAGE_SIZE, cache_data, 0);
 
                 if (xts_aes_class->is_flash_enc_enabled(s->xts_aes)) {

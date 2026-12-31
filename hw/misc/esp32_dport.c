@@ -244,6 +244,7 @@ static void esp32_cache_data_sync(Esp32CacheRegionState* crs)
     Esp32FlashEncryptionState * flash_enc = esp32_flash_encryption_find();
     bool decrypt = (flash_enc != NULL && esp32_flash_decryption_enabled(flash_enc));
 
+    bool drained = false;
     uint8_t* cache_data = (uint8_t*) memory_region_get_ram_ptr(&crs->mem);
     for (int i = 0; i < ESP32_CACHE_PAGES_PER_REGION; ++i) {
         uint32_t* cache_page = (uint32_t*) (cache_data + i * ESP32_CACHE_PAGE_SIZE);
@@ -259,6 +260,11 @@ static void esp32_cache_data_sync(Esp32CacheRegionState* crs)
             }
         } else {
             uint32_t phys_addr = mmu_entry * ESP32_CACHE_PAGE_SIZE;
+            if (!drained) {
+                /* Drain in-flight m25p80 async writes before reading flash. */
+                blk_drain(crs->cache->dport->flash_blk);
+                drained = true;
+            }
             blk_pread(crs->cache->dport->flash_blk, phys_addr, ESP32_CACHE_PAGE_SIZE, cache_page, 0);
             if (decrypt) {
                 esp32_flash_decrypt_inplace(flash_enc, phys_addr, cache_page, ESP32_CACHE_PAGE_SIZE/4);
