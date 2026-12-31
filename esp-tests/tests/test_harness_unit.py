@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -582,3 +583,94 @@ def test_local_http_and_https_servers(tmp_path: Path):
         ) as resp:
             assert resp.status == 200
             assert resp.read() == HELLO_BODY
+
+
+def _write_fake_qemu_script(path: Path, body: str) -> Path:
+    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def test_qemu_launcher_survives_poisoned_stdout_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    qemu_launcher,
+    _stdout_lock,
+):
+    chips = _write_synthetic_chips(tmp_path / "chips")
+    chip = chips["chip_beta"]
+    fake_qemu = _write_fake_qemu_script(
+        tmp_path / "fake_qemu_chunks.py",
+        (
+            "import sys\n"
+            "sys.stdout.write('CHUNK_1\\n')\n"
+            "sys.stdout.flush()\n"
+            "sys.stdin.readline()\n"
+            "sys.stdout.write('CHUNK_2\\n')\n"
+            "sys.stdout.flush()\n"
+        ),
+    )
+    monkeypatch.setattr(
+        "harness.qemu_runner.resolve_qemu_binary",
+        lambda *_a, **_kw: str(fake_qemu),
+    )
+
+    # Simulate a session-scoped _stdout_lock poisoned by a SIGTERM'd listener.
+    assert _stdout_lock.acquire(block=False)
+    try:
+        dut = qemu_launcher(chip, expect_exit=True)
+        dut.expect_exact("CHUNK_1", timeout=5)
+        dut.write("go")
+        dut.expect_exact("CHUNK_2", timeout=3)
+        dut.qemu.wait(timeout=5)
+    finally:
+        _stdout_lock.release()
+
+
+def test_terminated_flooding_listener_does_not_deadlock_next_dut(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    qemu_launcher,
+):
+    chips = _write_synthetic_chips(tmp_path / "chips")
+    chip = chips["chip_beta"]
+    flood_qemu = _write_fake_qemu_script(
+        tmp_path / "fake_qemu_flood.py",
+        (
+            "import sys\n"
+            "sys.stdout.write('FLOOD_START\\n')\n"
+            "sys.stdout.flush()\n"
+            "for i in range(4000):\n"
+            "    sys.stdout.write(f'invalid header: {i:08x}\\n')\n"
+            "    if i % 4 == 0:\n"
+            "        sys.stdout.flush()\n"
+            "sys.stdout.flush()\n"
+        ),
+    )
+    next_qemu = _write_fake_qemu_script(
+        tmp_path / "fake_qemu_next.py",
+        (
+            "import sys\n"
+            "sys.stdout.write('NEXT_CHUNK_1\\n')\n"
+            "sys.stdout.flush()\n"
+            "sys.stdin.readline()\n"
+            "sys.stdout.write('NEXT_CHUNK_2\\n')\n"
+            "sys.stdout.flush()\n"
+        ),
+    )
+
+    bins = iter([str(flood_qemu), str(next_qemu)])
+    monkeypatch.setattr(
+        "harness.qemu_runner.resolve_qemu_binary", lambda *_a, **_kw: next(bins)
+    )
+
+    dut1 = qemu_launcher(chip, expect_exit=True)
+    dut1.expect_exact("FLOOD_START", timeout=5)
+    dut1.qemu.wait(timeout=5)
+    dut1.close()
+
+    dut2 = qemu_launcher(chip, expect_exit=True)
+    dut2.expect_exact("NEXT_CHUNK_1", timeout=5)
+    dut2.write("go")
+    dut2.expect_exact("NEXT_CHUNK_2", timeout=5)
+    dut2.qemu.wait(timeout=5)

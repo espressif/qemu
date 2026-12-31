@@ -55,7 +55,6 @@ def firmware_build(
 def qemu_launcher(
     request: pytest.FixtureRequest,
     _mp_manager,
-    _stdout_lock,
     session_tempdir: str,
     port_target_cache: dict[str, str],
     port_app_cache: dict[str, str],
@@ -124,7 +123,6 @@ def qemu_launcher(
                 if allowed_exit_codes is None
                 else tuple(allowed_exit_codes)
             ),
-            stdout_lock=_stdout_lock,
         )
         launched.append(dut)
         register_item_dut(request.node, dut)

@@ -274,6 +274,9 @@ class StrictQemu(Qemu):
         if self._p is not None and self._p.is_alive():
             self._p.terminate()
             self._p.join(timeout=2.0)
+            if self._p.is_alive():
+                self._p.kill()
+                self._p.join(timeout=2.0)
         if self.stdin and not self.stdin.closed:
             try:
                 self.stdin.close()
@@ -478,20 +481,25 @@ class StrictQemuDut(IdfUnityDutMixin, QemuDut):
         try:
             super().close()
         finally:
-            self.qemu.terminate()
-            # pexpect_proc.terminate() closes the shared fd owned by _pexpect_fr.
             try:
-                self.pexpect_proc.terminate()
-            except Exception:
-                pass
-            if not self._pexpect_fr.closed:
+                self.qemu.terminate()
+            finally:
+                # pexpect_proc.terminate() closes _pexpect_fr's shared fd.
                 try:
-                    self._pexpect_fr.close()
-                except OSError:
+                    self.pexpect_proc.terminate()
+                except Exception:
                     pass
-            if self._listener is not None and self._listener.is_alive():
-                self._listener.terminate()
-                self._listener.join(timeout=2.0)
+                if not self._pexpect_fr.closed:
+                    try:
+                        self._pexpect_fr.close()
+                    except OSError:
+                        pass
+                if self._listener is not None and self._listener.is_alive():
+                    self._listener.terminate()
+                    self._listener.join(timeout=2.0)
+                    if self._listener.is_alive():
+                        self._listener.kill()
+                        self._listener.join(timeout=2.0)
 
 
 def launch_strict_qemu_dut(
@@ -513,16 +521,18 @@ def launch_strict_qemu_dut(
     allow_ignored_unity: bool = False,
     expect_exit: bool = False,
     allowed_exit_codes: t.Sequence[int] = (0,),
-    stdout_lock: t.Any = None,
 ) -> StrictQemuDut:
     """Start StrictQemu wired into pytest-embedded's MessageQueue and PexpectProcess."""
+    # StrictQemuDut runs a single DUT (dut_total=1) and stops _listener with
+    # SIGTERM in close(); passing the session-scoped _stdout_lock would leave
+    # the semaphore locked if SIGTERM arrives while _listener holds it.
     listener = _listener_gn(
         msg_queue=msg_queue,
         _pexpect_logfile=pexpect_logfile,
         with_timestamp=True,
         dut_index=0,
         dut_total=1,
-        _stdout_lock=stdout_lock,
+        _stdout_lock=None,
     )
     pexpect_fr = _pexpect_fr_gn(pexpect_logfile, listener)
     pexpect_proc = pexpect_proc_fn(pexpect_fr)
